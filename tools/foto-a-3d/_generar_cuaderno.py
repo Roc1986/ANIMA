@@ -262,7 +262,22 @@ clave = (repo, sub)
 if globals().get("_clave_modelo") != clave:
     globals().pop("pipeline", None); gc.collect(); torch.cuda.empty_cache()
     print(f"⏳ Cargando modelo {repo}/{sub} (la 1ª vez descarga varios GB) ...")
-    pipeline = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(repo, subfolder=sub, variant="fp16")
+    # Ahorro de RAM: Colab gratis tiene ~12 GB de RAM y el modelo no cabe si se arma
+    # en la RAM. Lo creamos directo en la GPU, en 16 bits, y leemos los pesos a la GPU.
+    import safetensors.torch as _st
+    _carga_original = _st.load_file
+    _st.load_file = lambda ruta, device="cpu", **kw: _carga_original(ruta, device="cuda", **kw)
+    _dtype_previo = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float16)
+    try:
+        with torch.device("cuda"):
+            pipeline = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
+                repo, subfolder=sub, variant="fp16", use_safetensors=True)
+    finally:
+        torch.set_default_dtype(_dtype_previo)
+        _st.load_file = _carga_original
+    gc.collect(); torch.cuda.empty_cache()
+    print(f"   Modelo cargado. GPU usada: {torch.cuda.memory_allocated() / 2**30:.1f} GB")
     if rapida:
         pipeline.enable_flashvdm()
     _clave_modelo = clave
