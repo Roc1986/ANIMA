@@ -1,7 +1,27 @@
 # Foto a 3D: tu convertidor personal de imagen a STL
 
-Convierte **una foto** en una **figura 3D lista para imprimir** (`.stl`), en tu PC,
+Convierte **una foto** en una **figura 3D lista para imprimir** (`.stl`),
 gratis y sin sitios web de pago.
+
+## ⭐ Opción recomendada: Google Colab (1 a 4 fotos, sin instalar nada)
+
+[![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Roc1986/ANIMA/blob/claude/gracious-cannon-wxac35/tools/foto-a-3d/Foto_a_3D_Colab.ipynb)
+
+1. Abre el enlace de arriba (necesitas una cuenta de Google).
+2. Menú **Entorno de ejecución → Cambiar tipo de entorno de ejecución → T4 GPU**.
+3. Ejecuta las celdas en orden con ▶️: preparar, funciones, opciones, subir fotos y crear 3D.
+4. Al final se descarga solo el `.stl`.
+
+- Usa **Hunyuan3D-2** con 1 foto y **Hunyuan3D-2mv** con varias (frente, costados y espalda), con la GPU gratis de Google.
+- Para guardar tu propia copia: **Archivo → Guardar una copia en Drive**.
+- La licencia de Hunyuan3D permite usarlo fuera de la UE, el Reino Unido y Corea del Sur.
+- Colab gratis tiene límites de uso diario: si no hay GPU disponible, prueba más tarde.
+
+---
+
+## Opción sin internet: en tu PC (solo 1 foto)
+
+Recomendable solo si tienes una tarjeta NVIDIA. Sin ella funciona, pero tarda varios minutos.
 
 | Paso | Herramienta | Licencia |
 |---|---|---|
