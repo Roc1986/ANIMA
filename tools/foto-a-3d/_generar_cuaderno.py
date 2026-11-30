@@ -65,6 +65,17 @@ print("⏳ Instalando librerías ...")
 sh("pip uninstall -y -q onnxruntime")  # evita conflicto con la versión GPU
 sh("pip install -q pymeshlab pygltflib 'rembg[gpu]' manifold3d trimesh "
    "diffusers accelerate einops omegaconf opencv-python-headless scikit-image")
+# Hunyuan3D necesita transformers 4.x: la versión 5 renombró las capas del
+# codificador de imágenes (DINOv2) y los pesos del modelo no cargan.
+sh("pip install -q 'transformers>=4.48,<5'")
+
+import importlib.metadata as _md
+_tf_instalado = _md.version("transformers")
+if "transformers" in sys.modules and sys.modules["transformers"].__version__ != _tf_instalado:
+    raise SystemExit("🔄 Hay que reiniciar para usar la versión correcta de 'transformers':\\n"
+                     "   Menú Entorno de ejecución → Reiniciar sesión, y luego vuelve a "
+                     "ejecutar desde la celda 1 (será rápido, ya está instalado).")
+print("   transformers", _tf_instalado)
 if HY_DIR not in sys.path:
     sys.path.insert(0, HY_DIR)
 
