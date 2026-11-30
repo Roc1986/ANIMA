@@ -63,7 +63,7 @@ if not os.path.exists(HY_DIR):
 
 print("⏳ Instalando librerías ...")
 sh("pip uninstall -y -q onnxruntime")  # evita conflicto con la versión GPU
-sh("pip install -q pymeshlab pygltflib 'rembg[gpu]' manifold3d trimesh "
+sh("pip install -q pymeshlab pygltflib 'rembg[gpu]' manifold3d trimesh fast_simplification "
    "accelerate einops omegaconf opencv-python-headless scikit-image")
 # Hunyuan3D necesita transformers 4.x (la 5 renombró las capas de DINOv2) y eso
 # obliga a huggingface_hub < 1.0, compatible con diffusers 0.35. Se fijan juntas.
@@ -103,7 +103,19 @@ code('''
 #@title 🔧 Funciones para dejar la malla imprimible (ejecútala, no hay que tocar nada) { display-mode: "form" }
 import numpy as np, trimesh
 
-def limpiar(malla, suavizado):
+def reducir(malla, max_triangulos):
+    """Baja la cantidad de triángulos (archivo más liviano) sin perder detalle visible."""
+    if not max_triangulos or len(malla.faces) <= max_triangulos:
+        return malla
+    antes = len(malla.faces)
+    try:
+        malla = malla.simplify_quadric_decimation(face_count=int(max_triangulos))
+        print(f"   Triángulos: {antes:,} → {len(malla.faces):,}")
+    except Exception as e:
+        print(f"   (no se pudo reducir: {e})")
+    return malla
+
+def limpiar(malla, suavizado, max_triangulos=0):
     malla.merge_vertices()
     malla.update_faces(malla.nondegenerate_faces())
     malla.update_faces(malla.unique_faces())
@@ -118,7 +130,7 @@ def limpiar(malla, suavizado):
     trimesh.repair.fix_normals(malla)
     if suavizado > 0:
         trimesh.smoothing.filter_taubin(malla, lamb=0.5, nu=-0.53, iterations=int(suavizado))
-    return malla
+    return reducir(malla, max_triangulos)
 
 def girar(malla, rot):
     if not rot or rot == "ninguna":
@@ -197,7 +209,10 @@ foto_espalda = False  #@param {type:"boolean"}
 altura_mm = 100  #@param {type:"number"}
 pedestal_mm = 0  #@param {type:"number"}
 corte_base_pct = 2  #@param {type:"number"}
-suavizado = 5  #@param {type:"slider", min:0, max:30, step:1}
+#@markdown Suavizado: 0-2 = rasgos marcados (cara, patas), 5-15 = superficie más lisa
+suavizado = 2  #@param {type:"slider", min:0, max:30, step:1}
+#@markdown Máximo de triángulos (300000 ≈ 15 MB; 0 = sin límite, archivo muy pesado)
+max_triangulos = 300000  #@param {type:"number"}
 #@markdown ---
 #@markdown **Calidad**: *rápida* tarda unos segundos; *detallada* tarda más y se ve mejor
 calidad = "detallada"  #@param ["rápida", "detallada"]
@@ -322,7 +337,7 @@ print(f"   listo en {time.time() - t:.0f}s, {len(cruda.faces):,} triángulos")
 
 print("⏳ Dejándola imprimible ...")
 cruda.export(f"/content/{NOMBRE_SALIDA}_cruda.glb")
-malla = limpiar(cruda.copy(), suavizado)
+malla = limpiar(cruda.copy(), suavizado, max_triangulos)
 malla = girar(malla, "x90")      # Hunyuan usa Y-arriba; las impresoras usan Z-arriba
 malla = girar(malla, rotar)
 final = preparar_impresion(malla, altura_mm, corte_base_pct, pedestal_mm)

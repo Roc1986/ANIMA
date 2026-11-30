@@ -139,7 +139,21 @@ def foto_a_malla(ruta_img: Path, salida: Path, detalle: int,
 # 3 + 4: Limpieza y preparación para imprimir
 # --------------------------------------------------------------------------
 
-def limpiar(malla: trimesh.Trimesh, suavizado: int) -> trimesh.Trimesh:
+def reducir(malla: trimesh.Trimesh, max_triangulos: int) -> trimesh.Trimesh:
+    """Baja la cantidad de triángulos (archivo más liviano) sin perder detalle visible."""
+    if not max_triangulos or len(malla.faces) <= max_triangulos:
+        return malla
+    antes = len(malla.faces)
+    try:
+        malla = malla.simplify_quadric_decimation(face_count=int(max_triangulos))
+        print(f"    Triángulos: {antes:,} -> {len(malla.faces):,}")
+    except Exception as e:
+        print(f"    (no se pudo reducir: {e})")
+    return malla
+
+
+def limpiar(malla: trimesh.Trimesh, suavizado: int,
+            max_triangulos: int = 0) -> trimesh.Trimesh:
     paso("Limpiando la malla")
     malla.merge_vertices()
     malla.update_faces(malla.nondegenerate_faces())
@@ -161,7 +175,7 @@ def limpiar(malla: trimesh.Trimesh, suavizado: int) -> trimesh.Trimesh:
         # Taubin suaviza el "escalonado" sin encoger la figura
         trimesh.smoothing.filter_taubin(malla, lamb=0.5, nu=-0.53,
                                         iterations=suavizado)
-    return malla
+    return reducir(malla, max_triangulos)
 
 
 def girar(malla: trimesh.Trimesh, rot: str) -> trimesh.Trimesh:
@@ -280,8 +294,10 @@ def main() -> None:
                     help="Altura final de la figura en milímetros")
     ap.add_argument("--detalle", type=int, default=320,
                     help="Resolución 3D (256=rápido, 384-512=más detalle, más RAM)")
-    ap.add_argument("--suavizado", type=int, default=10,
-                    help="Iteraciones de suavizado (0 = nada)")
+    ap.add_argument("--suavizado", type=int, default=2,
+                    help="Suavizado: 0-2 rasgos marcados, 5-15 superficie lisa")
+    ap.add_argument("--max-triangulos", type=int, default=300000,
+                    help="Límite de triángulos para un archivo liviano (0 = sin límite)")
     ap.add_argument("--corte-base", type=float, default=2.0,
                     help="%% de la altura a recortar abajo para base plana (0 = no)")
     ap.add_argument("--pedestal", type=float, default=0.0,
@@ -326,7 +342,7 @@ def main() -> None:
         cruda.export(salida / "malla_cruda.glb")
 
     original = cruda.copy()
-    malla = limpiar(cruda, args.suavizado)
+    malla = limpiar(cruda, args.suavizado, args.max_triangulos)
     malla = girar(malla, args.rotar)
     original = girar(original, args.rotar)
 

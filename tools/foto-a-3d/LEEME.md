@@ -81,7 +81,8 @@ Los resultados quedan en `salida/<nombre-foto>/`:
 |---|---|---|
 | `--altura 120` | Altura final en mm, sin contar el pedestal | 100 |
 | `--detalle 384` | Más detalle (256 = rápido, 512 = máximo, usa mucha RAM) | 320 |
-| `--suavizado 20` | Suaviza más la superficie (0 = sin suavizar) | 10 |
+| `--suavizado 10` | Superficie más lisa (0-2 = rasgos más marcados) | 2 |
+| `--max-triangulos 500000` | Límite de triángulos del archivo (0 = sin límite) | 300000 |
 | `--pedestal 4` | Añade un disco de 4 mm debajo | no |
 | `--corte-base 3` | Recorta un 3 % de abajo para que apoye plano | 2 |
 | `--rotar x90` | Gira la figura si sale acostada (`x-90`, `y90`, `z180`…) | — |
