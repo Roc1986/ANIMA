@@ -67,15 +67,26 @@ sh("pip install -q pymeshlab pygltflib 'rembg[gpu]' manifold3d trimesh "
    "accelerate einops omegaconf opencv-python-headless scikit-image")
 # Hunyuan3D necesita transformers 4.x (la 5 renombró las capas de DINOv2) y eso
 # obliga a huggingface_hub < 1.0, compatible con diffusers 0.35. Se fijan juntas.
-sh("pip install -q 'transformers>=4.48,<5' 'diffusers==0.35.2' 'huggingface_hub<1.0'")
-
 import importlib.metadata as _md
+_PKGS = [("transformers", "transformers"), ("diffusers", "diffusers"),
+         ("huggingface_hub", "huggingface_hub")]
+def _versiones():
+    out = {{}}
+    for _pkg, _ in _PKGS:
+        try:
+            out[_pkg] = _md.version(_pkg)
+        except _md.PackageNotFoundError:
+            out[_pkg] = None
+    return out
+_antes = _versiones()
+sh("pip install -q 'transformers>=4.48,<5' 'diffusers==0.35.2' 'huggingface_hub<1.0'")
+_despues = _versiones()
+
 _reiniciar = []
-for _pkg, _mod in [("transformers", "transformers"), ("diffusers", "diffusers"),
-                   ("huggingface_hub", "huggingface_hub")]:
-    _v = _md.version(_pkg)
-    print(f"   {{_pkg}} {{_v}}")
-    if _mod in sys.modules and getattr(sys.modules[_mod], "__version__", _v) != _v:
+for _pkg, _mod in _PKGS:
+    print(f"   {{_pkg}} {{_despues[_pkg]}}")
+    _cargado = any(m == _mod or m.startswith(_mod + ".") for m in sys.modules)
+    if _cargado and _antes[_pkg] != _despues[_pkg]:
         _reiniciar.append(_pkg)
 if _reiniciar:
     raise SystemExit("🔄 Hay que reiniciar para usar las versiones correctas (" + ", ".join(_reiniciar) + "):\\n"
