@@ -1,0 +1,15 @@
+# torch se instala aparte desde instalar.bat / instalar.sh (versión GPU o CPU)
+numpy
+pillow
+trimesh>=4.0
+manifold3d>=3.0
+scikit-image
+scipy
+networkx
+rembg>=2.0.60
+onnxruntime
+omegaconf
+einops
+transformers>=4.35,<5
+huggingface-hub
+imageio
