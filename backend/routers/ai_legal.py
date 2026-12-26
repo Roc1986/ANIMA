@@ -7,7 +7,7 @@ from datetime import date
 
 from database import get_db
 from models.legal_params import LegalParameter, LegalParamAudit
-from auth.jwt_handler import get_current_user, require_admin, require_admin_only
+from auth.jwt_handler import get_current_user, require_admin, require_super_admin
 from models.user import User
 from services.ai_service import AILegalService
 
@@ -44,7 +44,7 @@ def get_legal_parameters(
 @router.post("/parameters/seed")
 def seed_legal_parameters(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_only),
+    current_user: User = Depends(require_super_admin),
 ):
     """Seeds default Chilean legal parameters for 2024-2025."""
     from datetime import date as date_type
@@ -103,7 +103,7 @@ def update_legal_parameter(
     key: str,
     data: LegalParamUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_only),
+    current_user: User = Depends(require_super_admin),
 ):
     param = db.query(LegalParameter).filter(
         LegalParameter.key == key,
@@ -196,7 +196,7 @@ async def propose_parameter_update(
 def approve_proposal(
     data: ProposalApproval,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_only),
+    current_user: User = Depends(require_super_admin),
 ):
     audit = db.query(LegalParamAudit).filter(LegalParamAudit.id == data.audit_id).first()
     if not audit:

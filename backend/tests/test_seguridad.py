@@ -229,3 +229,29 @@ def test_admin_inicial_una_sola_vez_y_con_clave_aleatoria(db):
 
 def test_secret_key_publica_no_se_usa():
     assert config.settings.SECRET_KEY not in config.PUBLIC_SECRET_KEYS
+
+
+GLOBALES = [
+    ("POST", "/api/ai-legal/parameters/seed", None),
+    ("PUT", "/api/ai-legal/parameters/UF", {"key": "UF", "value": 1}),
+    ("POST", "/api/ai-legal/approve-proposal", {"audit_id": 1, "approved": True}),
+] + [(m, f"/api/{v}-values/{r}", c) for v in ("uf", "imm", "utm") for m, r, c in (
+    ("POST", "", {"date": "2026-01-01", "value": 1}), ("DELETE", "1", None), ("POST", "seed", None))
+] + [("POST", f"/api/{v}-values/sync-historical", None) for v in ("uf", "utm")]
+
+
+@pytest.mark.parametrize("metodo,url,cuerpo", GLOBALES, ids=lambda v: v if isinstance(v, str) else "")
+def test_valores_globales_solo_super_admin(datos, metodo, url, cuerpo):
+    assert como(1).request(metodo, url, json=cuerpo).status_code == 403
+
+
+def test_super_admin_modifica_y_empresa_lee(datos):
+    s, c = como(9), como(1)
+    assert s.post("/api/ai-legal/parameters/seed").status_code == 200
+    assert s.put("/api/ai-legal/parameters/UF", json={"key": "UF", "value": 41000}).status_code == 200
+    valores = {p["key"]: float(p["value"]) for p in c.get("/api/ai-legal/parameters").json()}
+    assert valores["UF"] == 41000
+    for v in ("uf", "imm", "utm"):
+        r = s.post(f"/api/{v}-values/", json={"date": "2026-01-01", "value": 5})
+        assert r.status_code == 201, r.text
+        assert c.get(f"/api/{v}-values/for-date?query_date=2026-01-15").status_code == 200

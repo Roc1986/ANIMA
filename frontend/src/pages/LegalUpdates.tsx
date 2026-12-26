@@ -30,7 +30,8 @@ interface AIAnalysis {
 }
 
 export default function LegalUpdates() {
-  const { isAdmin, isHR } = useAuth()
+  const { isSuperAdmin } = useAuth()
+  const canEdit = isSuperAdmin()
   const [params, setParams] = useState<LegalParam[]>([])
   const [loading, setLoading] = useState(true)
   const [seeding, setSeeding] = useState(false)
@@ -129,6 +130,9 @@ export default function LegalUpdates() {
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Parámetros Legales y IA</h1>
           <p className="text-gray-500 text-sm">Actualización asistida por IA de parámetros de legislación laboral chilena</p>
+          {!canEdit && (
+            <p className="text-gray-500 text-sm">Son comunes a todas las empresas: solo el super administrador puede modificarlos.</p>
+          )}
         </div>
       </div>
 
@@ -213,7 +217,7 @@ export default function LegalUpdates() {
                         <p className="text-xs text-gray-600 mt-1">{change.reason}</p>
                         <p className="text-xs text-blue-500 mt-0.5">Fuente: {change.source}</p>
                       </div>
-                      {isAdmin && (
+                      {canEdit && (
                         <button
                           onClick={() => { setEditingKey(change.key); setEditValue(String(change.new_value)) }}
                           className="shrink-0 btn-primary text-xs px-3 py-1.5 bg-green-700 hover:bg-green-800"
@@ -269,10 +273,12 @@ export default function LegalUpdates() {
       {/* Seed button */}
       {params.length === 0 && (
         <div className="card mb-4 text-center py-8">
-          <p className="text-gray-500 mb-4">No hay parámetros legales. ¿Desea inicializar con valores 2024-2025?</p>
-          <button onClick={handleSeed} disabled={seeding} className="btn-primary">
-            {seeding ? 'Inicializando...' : 'Inicializar Parámetros Legales 2024-2025'}
-          </button>
+          <p className="text-gray-500 mb-4">No hay parámetros legales. {canEdit ? '¿Desea inicializar con valores 2024-2025?' : 'Debe inicializarlos el super administrador.'}</p>
+          {canEdit && (
+            <button onClick={handleSeed} disabled={seeding} className="btn-primary">
+              {seeding ? 'Inicializando...' : 'Inicializar Parámetros Legales 2024-2025'}
+            </button>
+          )}
         </div>
       )}
 
@@ -323,7 +329,7 @@ export default function LegalUpdates() {
                       <span className="font-semibold text-gray-900 text-sm min-w-[80px] text-right">
                         {Number(param.value).toLocaleString('es-CL')}
                       </span>
-                      {isAdmin && (
+                      {canEdit && (
                         <button
                           onClick={() => { setEditingKey(param.key); setEditValue(String(param.value)) }}
                           className="text-gray-300 hover:text-gray-600 transition-colors"

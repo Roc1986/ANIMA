@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from database import get_db
 from models.utm_value import UTMValue
 from models.legal_params import LegalParameter
-from auth.jwt_handler import get_current_user, require_admin
+from auth.jwt_handler import get_current_user, require_super_admin
 from models.user import User
 
 router = APIRouter()
@@ -37,7 +37,7 @@ class UTMValueCreate(BaseModel):
 
 
 @router.post("/", status_code=201)
-def create_utm_value(data: UTMValueCreate, db: Session = Depends(get_db), current_user: User = Depends(require_admin)):
+def create_utm_value(data: UTMValueCreate, db: Session = Depends(get_db), current_user: User = Depends(require_super_admin)):
     existing = db.query(UTMValue).filter(UTMValue.date == data.date).first()
     if existing:
         existing.value = data.value
@@ -53,7 +53,7 @@ def create_utm_value(data: UTMValueCreate, db: Session = Depends(get_db), curren
 
 
 @router.delete("/{utm_id}")
-def delete_utm_value(utm_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_admin)):
+def delete_utm_value(utm_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_super_admin)):
     row = db.query(UTMValue).filter(UTMValue.id == utm_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="No encontrado")
@@ -67,7 +67,7 @@ def sync_utm_historical(
     from_year: int = 2022,
     to_year: int = 0,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    current_user: User = Depends(require_super_admin),
 ):
     """
     Descarga valores UTM desde mindicador.cl (SII) para cada año en el rango
@@ -116,6 +116,6 @@ def sync_utm_historical(
 
 
 @router.post("/seed")
-def seed_utm_values(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def seed_utm_values(db: Session = Depends(get_db), current_user: User = Depends(require_super_admin)):
     """Alias de sync-historical para compatibilidad. Descarga desde mindicador.cl/SII."""
     return sync_utm_historical(from_year=2022, db=db, current_user=current_user)

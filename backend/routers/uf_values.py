@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from database import get_db
 from models.uf_value import UFValue
 from models.legal_params import LegalParameter
-from auth.jwt_handler import get_current_user, require_admin
+from auth.jwt_handler import get_current_user, require_super_admin
 from models.user import User
 
 router = APIRouter()
@@ -38,7 +38,7 @@ class UFValueCreate(BaseModel):
 
 
 @router.post("/", status_code=201)
-def create_uf_value(data: UFValueCreate, db: Session = Depends(get_db), current_user: User = Depends(require_admin)):
+def create_uf_value(data: UFValueCreate, db: Session = Depends(get_db), current_user: User = Depends(require_super_admin)):
     existing = db.query(UFValue).filter(UFValue.date == data.date).first()
     if existing:
         existing.value = data.value
@@ -54,7 +54,7 @@ def create_uf_value(data: UFValueCreate, db: Session = Depends(get_db), current_
 
 
 @router.delete("/{uf_id}")
-def delete_uf_value(uf_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_admin)):
+def delete_uf_value(uf_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_super_admin)):
     row = db.query(UFValue).filter(UFValue.id == uf_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="No encontrado")
@@ -68,7 +68,7 @@ def sync_uf_historical(
     from_year: int = 2022,
     to_year: int = 0,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    current_user: User = Depends(require_super_admin),
 ):
     """
     Descarga valores UF fin-de-mes desde mindicador.cl (CMF) para cada año
@@ -125,6 +125,6 @@ def sync_uf_historical(
 
 
 @router.post("/seed")
-def seed_uf_values(db: Session = Depends(get_db), current_user: User = Depends(require_admin)):
+def seed_uf_values(db: Session = Depends(get_db), current_user: User = Depends(require_super_admin)):
     """Alias de sync-historical para compatibilidad. Descarga desde mindicador.cl/CMF."""
     return sync_uf_historical(from_year=2022, db=db, current_user=current_user)

@@ -5,7 +5,7 @@ from pydantic import BaseModel
 from database import get_db
 from models.imm_value import IMMValue
 from models.legal_params import LegalParameter
-from auth.jwt_handler import get_current_user, require_admin
+from auth.jwt_handler import get_current_user, require_super_admin
 from models.user import User
 
 router = APIRouter()
@@ -35,7 +35,7 @@ class IMMValueCreate(BaseModel):
 
 
 @router.post("/", status_code=201)
-def create_imm_value(data: IMMValueCreate, db: Session = Depends(get_db), current_user: User = Depends(require_admin)):
+def create_imm_value(data: IMMValueCreate, db: Session = Depends(get_db), current_user: User = Depends(require_super_admin)):
     existing = db.query(IMMValue).filter(IMMValue.date == data.date).first()
     if existing:
         existing.value = data.value
@@ -51,7 +51,7 @@ def create_imm_value(data: IMMValueCreate, db: Session = Depends(get_db), curren
 
 
 @router.delete("/{imm_id}")
-def delete_imm_value(imm_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_admin)):
+def delete_imm_value(imm_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_super_admin)):
     row = db.query(IMMValue).filter(IMMValue.id == imm_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="No encontrado")
@@ -61,7 +61,7 @@ def delete_imm_value(imm_id: int, db: Session = Depends(get_db), current_user: U
 
 
 @router.post("/seed")
-def seed_imm_values(db: Session = Depends(get_db), current_user: User = Depends(require_admin)):
+def seed_imm_values(db: Session = Depends(get_db), current_user: User = Depends(require_super_admin)):
     """Seed historical IMM values. Source: Dirección del Trabajo / Leyes vigentes."""
     values = [
         # (vigente_desde, valor) — Fuente: DT, leyes respectivas
