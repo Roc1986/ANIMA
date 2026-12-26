@@ -157,10 +157,13 @@ export const reportsApi = {
     api.get(`/api/reports/previred/${runId}/excel`, { responseType: 'blob' }),
   previredTxt: (runId: number) =>
     api.get(`/api/reports/previred/${runId}/txt`, { responseType: 'blob' }),
-  dj1887Excel: (year: number) =>
-    api.get(`/api/reports/dj1887/${year}/excel`, { responseType: 'blob' }),
-  dj1887Csv: (year: number) =>
-    api.get(`/api/reports/dj1887/${year}/csv`, { responseType: 'blob' }),
+  dj1887Resumen: (year: number, companyId?: number) =>
+    api.get(`/api/reports/dj1887/${year}/resumen`, { params: { company_id: companyId } }),
+  dj1887File: (kind: 'excel' | 'csv' | 'certificados', year: number, companyId?: number) =>
+    api.get(`/api/reports/dj1887/${year}/${kind}`, {
+      responseType: 'blob',
+      params: { company_id: companyId },
+    }),
   lreExcel: (year: number) =>
     api.get(`/api/reports/lre/${year}/excel`, { responseType: 'blob' }),
 }

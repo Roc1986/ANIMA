@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 from typing import Optional
 import os
@@ -10,8 +10,10 @@ from models.employee import Employee
 from auth.jwt_handler import get_current_user, require_admin
 from models.user import User
 from models.company import Company
+from models.contract import Contract
 from services.pdf_generator import generate_libro_remuneraciones_pdf
-from services.excel_generator import generate_previred_excel, generate_previred_txt, generate_dj1887_excel, generate_dj1887_csv, generate_lre_excel
+from services.excel_generator import generate_previred_excel, generate_previred_txt, generate_lre_excel
+from services import dj1887
 
 router = APIRouter()
 
@@ -75,46 +77,101 @@ def previred_txt(
     )
 
 
-@router.get("/dj1887/{year}/excel")
-def dj1887_excel(
+def _cargar_dj1887(year: int, company_id: Optional[int], db: Session, user: User):
+    """Arma la DJ 1887 de una sola empresa. Solo super_admin puede elegir cuál."""
+    if user.role != "super_admin":
+        if company_id and company_id != user.company_id:
+            raise HTTPException(status_code=403, detail="No tiene acceso a esta empresa")
+        company_id = user.company_id
+    if not company_id:
+        raise HTTPException(status_code=400, detail="Seleccione la empresa que declara")
+    company = db.query(Company).filter(Company.id == company_id).first()
+    if not company:
+        raise HTTPException(status_code=404, detail="Empresa no encontrada")
+
+    runs = db.query(PayrollRun).filter(
+        PayrollRun.period_year == year, PayrollRun.company_id == company_id).all()
+    if not runs:
+        raise HTTPException(status_code=404, detail="No hay nóminas para ese año")
+    entries = db.query(PayrollEntry).filter(
+        PayrollEntry.payroll_run_id.in_([r.id for r in runs])).all()
+    employees = {e.id: e for e in db.query(Employee).filter(Employee.company_id == company_id).all()}
+    contracts = db.query(Contract).filter(Contract.employee_id.in_(list(employees))).all()
+
+    try:
+        dj = dj1887.construir_dj1887(year, runs, entries, employees, contracts, company)
+    except dj1887.DJ1887Error as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return dj, company
+
+
+def _exigir_sin_errores(dj):
+    if dj.errores:
+        raise HTTPException(status_code=422, detail="Corrija antes de generar: " + " ".join(dj.errores))
+
+
+def _descarga(contenido: bytes, media_type: str, filename: str) -> Response:
+    return Response(contenido, media_type=media_type,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@router.get("/dj1887/{year}/resumen")
+def dj1887_resumen(
     year: int,
+    company_id: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    runs = db.query(PayrollRun).filter(PayrollRun.period_year == year).all()
-    if not runs:
-        raise HTTPException(status_code=404, detail="No hay nóminas para ese año")
+    """Errores, advertencias y totales que se digitan en el SII."""
+    dj, company = _cargar_dj1887(year, company_id, db, current_user)
+    return {
+        "empresa": company.name,
+        "anio_tributario": year + 1,
+        "errores": dj.errores,
+        "advertencias": dj.advertencias,
+        "totales": [{"codigo": c, "concepto": g, "monto": m} for c, g, m in dj.totales()],
+    }
 
-    run_ids = [r.id for r in runs]
-    entries = db.query(PayrollEntry).filter(PayrollEntry.payroll_run_id.in_(run_ids)).all()
-    employees = {e.id: e for e in db.query(Employee).all()}
 
-    company = db.query(Company).first()
-    excel_path = generate_dj1887_excel(year=year, entries=entries, employees=employees, company=company)
-    return FileResponse(excel_path, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        filename=f"DJ1887_{year}.xlsx")
+@router.get("/dj1887/{year}/excel")
+def dj1887_excel(
+    year: int,
+    company_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Planilla de revisión. Se entrega aunque haya errores, que quedan en la hoja Revisión."""
+    dj, company = _cargar_dj1887(year, company_id, db, current_user)
+    return _descarga(dj1887.generar_excel(dj, company),
+                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                     f"DJ1887_AT{year + 1}_revision.xlsx")
 
 
 @router.get("/dj1887/{year}/csv")
 def dj1887_csv(
     year: int,
+    company_id: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    from models.company import Company
-    runs = db.query(PayrollRun).filter(PayrollRun.period_year == year).all()
-    if not runs:
-        raise HTTPException(status_code=404, detail="No hay nóminas para ese año")
+    """Archivo para el Importador de Datos del SII."""
+    dj, _ = _cargar_dj1887(year, company_id, db, current_user)
+    _exigir_sin_errores(dj)
+    return _descarga(dj1887.generar_csv(dj), "text/csv", f"DJ1887_AT{year + 1}.csv")
 
-    company_id = runs[0].company_id
-    company = db.query(Company).filter(Company.id == company_id).first() if company_id else None
 
-    run_ids = [r.id for r in runs]
-    entries = db.query(PayrollEntry).filter(PayrollEntry.payroll_run_id.in_(run_ids)).all()
-    employees = {e.id: e for e in db.query(Employee).all()}
-
-    csv_path = generate_dj1887_csv(year=year, entries=entries, employees=employees, company=company)
-    return FileResponse(csv_path, media_type="text/csv", filename=f"DJ1887_{year}.csv")
+@router.get("/dj1887/{year}/certificados")
+def dj1887_certificados(
+    year: int,
+    company_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Certificados N° 6 en un ZIP, un PDF por trabajador."""
+    dj, company = _cargar_dj1887(year, company_id, db, current_user)
+    _exigir_sin_errores(dj)
+    return _descarga(dj1887.generar_certificados_zip(dj, company), "application/zip",
+                     f"certificados6_AT{year + 1}.zip")
 
 
 @router.get("/lre/{year}/excel")

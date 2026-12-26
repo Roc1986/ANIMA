@@ -97,7 +97,8 @@ ANIMA/
 │   ├── services/            # Business logic
 │   │   ├── payroll_calculator.py  # Cálculo de nóminas chilenas
 │   │   ├── pdf_generator.py       # Generación de PDFs
-│   │   ├── excel_generator.py     # Generación de Excel (Previred, DJ1887)
+│   │   ├── excel_generator.py     # Generación de Excel (Previred, LRE)
+│   │   ├── dj1887.py              # DJ 1887 AT2027 (CSV SII) y Certificado N° 6
 │   │   └── ai_service.py          # Integración Claude API
 │   └── auth/                # JWT handler
 └── frontend/
