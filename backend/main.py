@@ -12,6 +12,7 @@ from models import *  # noqa - ensures all models are registered
 from models.user import User
 from models.uf_value import UFValue  # noqa - ensure uf_values table is created
 from models.imm_value import IMMValue  # noqa - ensure imm_values table is created
+from models.indicator_sync import IndicatorSync  # noqa - ensure indicator_syncs table is created
 from models.utm_value import UTMValue  # noqa - ensure utm_values table is created
 
 from routers import (
@@ -21,10 +22,10 @@ from routers import (
 from routers.uf_values import router as uf_values_router
 from routers.imm_values import router as imm_values_router
 from routers.utm_values import router as utm_values_router
+from routers.indicators import router as indicators_router
 from routers.calendar import router as calendar_router
 from routers.seed_test import router as seed_test_router
-from services.indicators_sync import sync_all, sync_uf, sync_utm
-from services.historical_sync import sync_uf_historical_bg, sync_utm_historical_bg
+from services.indicators_sync import sync_all, sync_or_502
 from services.email_service import send_deadline_reminder
 
 logger = logging.getLogger(__name__)
@@ -119,22 +120,14 @@ async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     os.makedirs("/app/uploads", exist_ok=True)
 
-    # Schedule UF sync: daily at 09:05 (CMF publishes ~9am)
-    scheduler.add_job(sync_uf, "cron", hour=9, minute=5, id="sync_uf")
-    # Schedule UTM sync: 1st of each month at 09:10
-    scheduler.add_job(sync_utm, "cron", day=1, hour=9, minute=10, id="sync_utm")
-    # Schedule historical UF/UTM sync: 1st of each month at 09:15 (catches new month end-of-month values)
-    scheduler.add_job(sync_uf_historical_bg, "cron", day=1, hour=9, minute=15, id="sync_uf_historical")
-    scheduler.add_job(sync_utm_historical_bg, "cron", day=1, hour=9, minute=20, id="sync_utm_historical")
+    # UF/UTM from SII: on startup (in a thread, so it does not delay the API) and three times a
+    # day, because the SII publishes next month's UF around the 9th without a fixed hour.
+    scheduler.add_job(sync_all, id="sync_indicators_startup")
+    scheduler.add_job(sync_all, "cron", hour="9,13,19", minute=5, id="sync_indicators",
+                      misfire_grace_time=3600, coalesce=True)
     # Schedule deadline reminders: daily at 08:00
     scheduler.add_job(_send_deadline_reminders, "cron", hour=8, minute=0, id="deadline_reminders")
     scheduler.start()
-
-    # Sync on startup so values are fresh
-    try:
-        await sync_all()
-    except Exception as e:
-        logger.warning(f"Initial indicator sync failed (non-fatal): {e}")
 
     # Migrate IMM to $553.553 (Ley N°21.830, vigente desde 01/05/2026)
     try:
@@ -262,6 +255,7 @@ app.include_router(accounting.router, prefix="/api/accounting", tags=["Contabili
 app.include_router(uf_values_router, prefix="/api/uf-values", tags=["uf-values"])
 app.include_router(imm_values_router, prefix="/api/imm-values", tags=["imm-values"])
 app.include_router(utm_values_router, prefix="/api/utm-values", tags=["utm-values"])
+app.include_router(indicators_router, prefix="/api/indicators", tags=["indicadores"])
 app.include_router(calendar_router, prefix="/api/calendar", tags=["Calendario"])
 app.include_router(seed_test_router, prefix="/api/seed", tags=["Seed Test Data"])
 
@@ -277,7 +271,6 @@ def health():
 
 
 @app.post("/api/super/sync-indicators", tags=["Super Administración"])
-async def manual_sync_indicators(_: User = Depends(require_super_admin)):
-    """Fuerza sincronización inmediata de UF y UTM desde mindicador.cl."""
-    await sync_all()
-    return {"message": "UF y UTM sincronizados correctamente"}
+def manual_sync_indicators(_: User = Depends(require_super_admin)):
+    """Fuerza la actualización inmediata de UF y UTM."""
+    return sync_or_502()

@@ -8,9 +8,7 @@ from models.payroll import PayrollStatus
 class PayrollRunCreate(BaseModel):
     period_year: int
     period_month: int
-    uf_value: Decimal
-    utm_value: Decimal
-    imm_value: Decimal
+    imm_value: Optional[Decimal] = None
     payment_date: Optional[date] = None
     notes: Optional[str] = None
 

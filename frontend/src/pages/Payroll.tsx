@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { payrollApi, employeesApi, reportsApi, aiLegalApi, ufValuesApi, immValuesApi, utmValuesApi, formatCLP, MONTHS, downloadBlob } from '../api/client'
+import { payrollApi, employeesApi, reportsApi, aiLegalApi, indicatorsApi, Indicator, formatCLP, MONTHS, downloadBlob } from '../api/client'
 import { useAuth } from '../contexts/AuthContext'
 import { useForm, Controller } from 'react-hook-form'
 import toast from 'react-hot-toast'
@@ -110,14 +110,15 @@ export default function Payroll() {
 
   const [createPeriodYear, setCreatePeriodYear] = useState(new Date().getFullYear())
   const [createPeriodMonth, setCreatePeriodMonth] = useState(new Date().getMonth() + 1)
+  const [periodValues, setPeriodValues] = useState<{ uf: Indicator; utm: Indicator } | null>(null)
   const [periodValuesLoading, setPeriodValuesLoading] = useState(false)
 
-  const { register, handleSubmit, reset, setValue, control } = useForm({
+  const periodReady = periodValues?.uf.value != null && periodValues?.utm.value != null
+
+  const { register, handleSubmit, setValue, control } = useForm({
     defaultValues: {
       period_year: new Date().getFullYear(),
       period_month: new Date().getMonth() + 1,
-      uf_value: 38500,
-      utm_value: 67294,
       imm_value: 500000,
       payment_date: '',
     }
@@ -153,22 +154,16 @@ export default function Payroll() {
     const month = createPeriodMonth
     if (!year || !month) return
     setPeriodValuesLoading(true)
-    // UF: last day of the period month (Previred standard)
-    const lastDay = new Date(year, month, 0).getDate()
-    const ufDate = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`
-    // UTM/IMM: first day of the period month
-    const periodDate = `${year}-${String(month).padStart(2, '0')}-01`
-    Promise.all([
-      ufValuesApi.forDate(ufDate),
-      utmValuesApi.forDate(periodDate),
-      immValuesApi.forDate(periodDate),
-    ]).then(([ufRes, utmRes, immRes]) => {
+    setPeriodValues(null)
+    let stale = false
+    indicatorsApi.period(year, month).then(({ data }) => {
+      if (stale) return
+      setPeriodValues(data)
       setValue('period_year', year)
       setValue('period_month', month)
-      setValue('uf_value', Number(ufRes.data.value))
-      setValue('utm_value', Number(utmRes.data.value))
-      setValue('imm_value', Number(immRes.data.value))
-    }).catch(() => {}).finally(() => setPeriodValuesLoading(false))
+      setValue('imm_value', data.imm)
+    }).catch(() => {}).finally(() => { if (!stale) setPeriodValuesLoading(false) })
+    return () => { stale = true }
   }, [createPeriodYear, createPeriodMonth])
 
   const openEditEntry = (runId: number, entry: PayrollEntry) => {
@@ -270,13 +265,13 @@ export default function Payroll() {
     }
   }
 
-  const onCreate = async (data: unknown) => {
+  const onCreate = async (data: { payment_date: string }) => {
     setProcessing(true)
     try {
-      await payrollApi.create(data)
+      await payrollApi.create({ ...data, payment_date: data.payment_date || null })
       toast.success('Nómina creada')
       setShowCreate(false)
-      reset()
+      setValue('payment_date', '')
       fetchRuns()
     } catch (err: unknown) {
       const error = err as { response?: { data?: { detail?: string } } }
@@ -1040,18 +1035,20 @@ export default function Payroll() {
               {periodValuesLoading ? (
                 <p className="text-xs text-gray-400 text-center py-1">Consultando valores históricos...</p>
               ) : (
-                <p className="text-xs text-blue-600 bg-blue-50 rounded-lg px-3 py-2">
-                  Valores cargados automáticamente desde tablas históricas para {MONTHS[createPeriodMonth - 1]} {createPeriodYear}. Puedes editarlos si es necesario.
+                <p className={`text-xs rounded-lg px-3 py-2 ${periodReady ? 'text-blue-600 bg-blue-50' : 'text-red-700 bg-red-50'}`}>
+                  {periodReady
+                    ? `Valores oficiales para ${MONTHS[createPeriodMonth - 1]} ${createPeriodYear}. UF del último día del mes. Fuente: ${periodValues?.uf.source}.`
+                    : periodValues?.uf.error || periodValues?.utm.error || 'No se pudieron consultar los valores del período.'}
                 </p>
               )}
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="label">Valor UF (CLP)</label>
-                  <input className="input" type="number" step="0.01" {...register('uf_value', { required: true, valueAsNumber: true })} />
+                  <input className="input bg-gray-50" readOnly aria-label="Valor UF" value={periodValues?.uf.value?.toLocaleString('es-CL', { minimumFractionDigits: 2 }) ?? '—'} />
                 </div>
                 <div>
                   <label className="label">Valor UTM (CLP)</label>
-                  <input className="input" type="number" step="1" {...register('utm_value', { required: true, valueAsNumber: true })} />
+                  <input className="input bg-gray-50" readOnly aria-label="Valor UTM" value={periodValues?.utm.value?.toLocaleString('es-CL', { minimumFractionDigits: 0 }) ?? '—'} />
                 </div>
                 <div>
                   <label className="label">IMM (CLP)</label>
@@ -1064,7 +1061,7 @@ export default function Payroll() {
               </div>
               <div className="flex justify-end gap-3 pt-2">
                 <button type="button" onClick={() => setShowCreate(false)} className="btn-secondary">Cancelar</button>
-                <button type="submit" disabled={processing || periodValuesLoading} className="btn-primary">
+                <button type="submit" disabled={processing || periodValuesLoading || !periodReady} className="btn-primary">
                   {processing ? 'Creando...' : 'Crear Nómina'}
                 </button>
               </div>

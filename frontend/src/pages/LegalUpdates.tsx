@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { aiLegalApi } from '../api/client'
+import { aiLegalApi, indicatorsApi, CurrentIndicator } from '../api/client'
+import { IndicatorsStatus } from '../components/IndicatorsStatus'
 import { useAuth } from '../contexts/AuthContext'
 import toast from 'react-hot-toast'
 import { ScaleIcon, SparklesIcon, PencilIcon, CheckIcon } from '@heroicons/react/24/outline'
@@ -32,6 +33,7 @@ interface AIAnalysis {
 export default function LegalUpdates() {
   const { isSuperAdmin } = useAuth()
   const canEdit = isSuperAdmin()
+  const AUTOMATIC_KEYS = ['UF', 'UTM']
   const [params, setParams] = useState<LegalParam[]>([])
   const [loading, setLoading] = useState(true)
   const [seeding, setSeeding] = useState(false)
@@ -54,7 +56,12 @@ export default function LegalUpdates() {
     }
   }
 
-  useEffect(() => { fetchParams() }, [])
+  const [current, setCurrent] = useState<{ uf: CurrentIndicator; utm: CurrentIndicator } | null>(null)
+
+  useEffect(() => {
+    fetchParams()
+    indicatorsApi.current().then(r => setCurrent(r.data)).catch(() => {})
+  }, [])
 
   const handleSeed = async () => {
     setSeeding(true)
@@ -135,6 +142,13 @@ export default function LegalUpdates() {
           )}
         </div>
       </div>
+
+      {current && (
+        <div className="card mb-6">
+          <h2 className="font-semibold text-gray-800 mb-2">UF y UTM: actualización automática</h2>
+          <IndicatorsStatus {...current} />
+        </div>
+      )}
 
       {/* AI Analysis box */}
       <div className="card mb-6 border-purple-100 bg-gradient-to-br from-purple-50 to-white">
@@ -217,7 +231,7 @@ export default function LegalUpdates() {
                         <p className="text-xs text-gray-600 mt-1">{change.reason}</p>
                         <p className="text-xs text-blue-500 mt-0.5">Fuente: {change.source}</p>
                       </div>
-                      {canEdit && (
+                      {canEdit && !AUTOMATIC_KEYS.includes(change.key) && (
                         <button
                           onClick={() => { setEditingKey(change.key); setEditValue(String(change.new_value)) }}
                           className="shrink-0 btn-primary text-xs px-3 py-1.5 bg-green-700 hover:bg-green-800"
@@ -329,7 +343,7 @@ export default function LegalUpdates() {
                       <span className="font-semibold text-gray-900 text-sm min-w-[80px] text-right">
                         {Number(param.value).toLocaleString('es-CL')}
                       </span>
-                      {canEdit && (
+                      {canEdit && !AUTOMATIC_KEYS.includes(param.key) && (
                         <button
                           onClick={() => { setEditingKey(param.key); setEditValue(String(param.value)) }}
                           className="text-gray-300 hover:text-gray-600 transition-colors"

@@ -1,17 +1,14 @@
-import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from datetime import date
 from pydantic import BaseModel
 from database import get_db
 from models.utm_value import UTMValue
-from models.legal_params import LegalParameter
 from auth.jwt_handler import get_current_user, require_super_admin
 from models.user import User
+from services.indicators_sync import sync_or_502
 
 router = APIRouter()
-
-MINDICADOR_API = "https://mindicador.cl/api"
 
 
 @router.get("/")
@@ -25,9 +22,7 @@ def get_utm_for_date(query_date: date, db: Session = Depends(get_db), current_us
     row = db.query(UTMValue).filter(UTMValue.date <= query_date).order_by(UTMValue.date.desc()).first()
     if row:
         return {"date": str(row.date), "value": float(row.value)}
-    param = db.query(LegalParameter).filter(LegalParameter.key == "UTM").first()
-    fallback = float(param.value) if param else 70588.0
-    return {"date": str(query_date), "value": fallback}
+    raise HTTPException(status_code=404, detail="No hay valores de UTM para esa fecha")
 
 
 class UTMValueCreate(BaseModel):
@@ -63,59 +58,7 @@ def delete_utm_value(utm_id: int, db: Session = Depends(get_db), current_user: U
 
 
 @router.post("/sync-historical")
-def sync_utm_historical(
-    from_year: int = 2022,
-    to_year: int = 0,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_super_admin),
-):
-    """
-    Descarga valores UTM desde mindicador.cl (SII) para cada año en el rango
-    y los almacena con fecha del primer día del mes vigente.
-    """
-    today = date.today()
-    if to_year == 0:
-        to_year = today.year
-
-    saved = 0
-    errors = []
-
-    for year in range(from_year, to_year + 1):
-        try:
-            with httpx.Client(timeout=20) as client:
-                r = client.get(f"{MINDICADOR_API}/utm/{year}")
-                r.raise_for_status()
-                serie = r.json().get("serie", [])
-
-            for entry in serie:
-                entry_date_str = entry["fecha"][:10]
-                entry_date = date.fromisoformat(entry_date_str)
-                # Store as first day of the month the UTM is valid for
-                first_of_month = date(entry_date.year, entry_date.month, 1)
-                if first_of_month > today:
-                    continue
-                value = float(entry["valor"])
-                existing = db.query(UTMValue).filter(UTMValue.date == first_of_month).first()
-                if existing:
-                    existing.value = value
-                    existing.source = "mindicador.cl/SII"
-                else:
-                    db.add(UTMValue(date=first_of_month, value=value, source="mindicador.cl/SII"))
-                    saved += 1
-
-            db.commit()
-
-        except Exception as e:
-            errors.append(f"Error año {year}: {str(e)}")
-
-    return {
-        "message": f"Sincronizados {saved} valores UTM desde mindicador.cl (SII)",
-        "years": list(range(from_year, to_year + 1)),
-        "errors": errors,
-    }
-
-
 @router.post("/seed")
-def seed_utm_values(db: Session = Depends(get_db), current_user: User = Depends(require_super_admin)):
-    """Alias de sync-historical para compatibilidad. Descarga desde mindicador.cl/SII."""
-    return sync_utm_historical(from_year=2022, db=db, current_user=current_user)
+def sync_utm_values(current_user: User = Depends(require_super_admin)):
+    """Descarga los valores publicados por el SII desde 2022."""
+    return sync_or_502()

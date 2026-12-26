@@ -302,3 +302,22 @@ export const MONTHS = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
   'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
 ]
+
+// --- Indicadores (UF / UTM) ---
+export interface Indicator {
+  value: number | null
+  date: string | null
+  source: string | null
+  error: string | null
+}
+
+export interface CurrentIndicator extends Indicator {
+  last_success_at: string | null
+  last_attempt_failed: boolean
+}
+
+export const indicatorsApi = {
+  current: () => api.get<{ uf: CurrentIndicator; utm: CurrentIndicator }>('/api/indicators/current'),
+  period: (year: number, month: number) =>
+    api.get<{ uf: Indicator; utm: Indicator; imm: number }>('/api/indicators/period', { params: { year, month } }),
+}

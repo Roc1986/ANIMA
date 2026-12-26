@@ -21,8 +21,7 @@ from services.pdf_generator import generate_liquidacion_pdf
 from fastapi.responses import FileResponse
 from dependencies import filter_by_company
 from models.imm_value import IMMValue
-from models.uf_value import UFValue
-from models.utm_value import UTMValue
+from services.indicators import uf_row_for_period, uf_row_today, utm_row_for_period, utm_row_today
 import os
 
 router = APIRouter()
@@ -41,27 +40,11 @@ def _get_imm_for_period(db: Session, year: int, month: int) -> float:
 
 
 def _get_uf_for_period(db: Session, year: int, month: int) -> float:
-    """Returns the UF value for the last day of a payroll period (Previred standard)."""
-    import calendar as cal_mod
-    from datetime import date
-    last_day = cal_mod.monthrange(year, month)[1]
-    period_date = date(year, month, last_day)
-    row = db.query(UFValue).filter(UFValue.date <= period_date).order_by(UFValue.date.desc()).first()
-    if row:
-        return float(row.value)
-    param = db.query(LegalParameter).filter(LegalParameter.key == "uf_value").first()
-    return float(param.value) if param else 38500.0
+    return float(uf_row_for_period(db, year, month).value)
 
 
 def _get_utm_for_period(db: Session, year: int, month: int) -> float:
-    """Returns the UTM value for the first day of a payroll period."""
-    from datetime import date
-    period_date = date(year, month, 1)
-    row = db.query(UTMValue).filter(UTMValue.date <= period_date).order_by(UTMValue.date.desc()).first()
-    if row:
-        return float(row.value)
-    param = db.query(LegalParameter).filter(LegalParameter.key == "UTM").first()
-    return float(param.value) if param else 71506.0
+    return float(utm_row_for_period(db, year, month).value)
 
 
 def _get_legal_params(db: Session) -> dict:
@@ -94,12 +77,14 @@ def get_upcoming_rate_changes(current_user: User = Depends(get_current_user)):
 
 @router.get("/iusc-table")
 def get_iusc_table(
-    utm_value: float = 70588.0,
+    utm_value: Optional[float] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Returns IUSC table in both UTM and CLP for the given UTM value."""
     from services.payroll_calculator import IUSC_TABLE_UTM
+    if utm_value is None:
+        utm_value = float(utm_row_today(db).value)
     rows = []
     for i, (desde, hasta, tasa, rebaja) in enumerate(IUSC_TABLE_UTM):
         rows.append({
@@ -155,13 +140,11 @@ def create_payroll_run(
     run_data = data.model_dump()
     run_data['company_id'] = company_id
 
-    # Use historical IMM, UF and UTM for the period (retroactive accuracy)
+    # UF and UTM always come from the published values of the period
     if not run_data.get('imm_value') or float(run_data.get('imm_value', 0)) <= 0:
         run_data['imm_value'] = _get_imm_for_period(db, data.period_year, data.period_month)
-    if not run_data.get('uf_value') or float(run_data.get('uf_value', 0)) <= 0:
-        run_data['uf_value'] = _get_uf_for_period(db, data.period_year, data.period_month)
-    if not run_data.get('utm_value') or float(run_data.get('utm_value', 0)) <= 0:
-        run_data['utm_value'] = _get_utm_for_period(db, data.period_year, data.period_month)
+    run_data['uf_value'] = _get_uf_for_period(db, data.period_year, data.period_month)
+    run_data['utm_value'] = _get_utm_for_period(db, data.period_year, data.period_month)
 
     run = PayrollRun(**run_data)
     db.add(run)
@@ -476,8 +459,8 @@ def reverse_calculate(
     legal_params = _get_legal_params(db)
 
     # Use current reference values (approximate if no run context available)
-    uf_value = legal_params.get("UF", legal_params.get("UF_VALUE", 40820.0))
-    utm_value = legal_params.get("UTM", legal_params.get("UTM_VALUE", 71506.0))
+    uf_value = float(uf_row_today(db).value)
+    utm_value = float(utm_row_today(db).value)
     imm_value = legal_params.get("IMM", legal_params.get("IMM_VALUE", 553553.0))
 
     calculator = ChileanPayrollCalculator(

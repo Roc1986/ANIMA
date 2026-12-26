@@ -15,7 +15,7 @@ from models.user import User
 from dependencies import get_employee_or_404
 from models.document import Document, DocumentType
 from models.imm_value import IMMValue
-from models.uf_value import UFValue
+from services.indicators import latest_uf_in_month
 from models.payroll import PayrollEntry, PayrollRun
 from services.pdf_generator import generate_finiquito_pdf
 
@@ -79,19 +79,6 @@ def _get_imm_for_date(db: Session, ref_date: date) -> float:
         return float(row.value)
     param = db.query(LegalParameter).filter(LegalParameter.key == "imm_value").first()
     return float(param.value) if param else 553553.0
-
-
-def _get_uf_for_date(db: Session, ref_date: date) -> float:
-    """Returns end-of-month UF for the month of termination (Previred standard)."""
-    import calendar
-    last_day = calendar.monthrange(ref_date.year, ref_date.month)[1]
-    end_of_month = ref_date.replace(day=last_day)
-    row = db.query(UFValue).filter(UFValue.date <= end_of_month).order_by(UFValue.date.desc()).first()
-    if row:
-        return float(row.value)
-    # fallback to global param
-    param = db.query(LegalParameter).filter(LegalParameter.key == "uf_value").first()
-    return float(param.value) if param else 40820.0
 
 
 @router.get("/last-imponible/{employee_id}")
@@ -207,7 +194,7 @@ def calculate_finiquito(
 ):
     emp = get_employee_or_404(db, data.employee_id, current_user)
 
-    uf_value = _get_uf_for_date(db, data.termination_date)
+    uf_value = latest_uf_in_month(db, data.termination_date)
     uf_cap = 90 * uf_value  # 90 UF cap for indemnización (Art. 163)
     imm_value = _get_imm_for_date(db, data.termination_date)
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { reportsApi, aiLegalApi, formatCLP, MONTHS } from '../api/client'
+import { reportsApi, aiLegalApi, indicatorsApi, CurrentIndicator, formatCLP, MONTHS } from '../api/client'
+import { IndicatorsStatus } from '../components/IndicatorsStatus'
 import { Link } from 'react-router-dom'
 import { UsersIcon, CurrencyDollarIcon, BuildingOfficeIcon, ChartBarIcon } from '@heroicons/react/24/outline'
 import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from 'recharts'
@@ -36,6 +37,7 @@ const PIE_COLORS = ['#1e3a5f', '#dc2626', '#16a34a', '#9333ea', '#0891b2']
 export default function Dashboard() {
   const [stats, setStats] = useState<Stats | null>(null)
   const [params, setParams] = useState<Record<string, number>>({})
+  const [current, setCurrent] = useState<{ uf: CurrentIndicator; utm: CurrentIndicator } | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -43,7 +45,9 @@ export default function Dashboard() {
     Promise.allSettled([
       reportsApi.dashboardStats(),
       aiLegalApi.getParameters(),
-    ]).then(([statsRes, paramsRes]) => {
+      indicatorsApi.current(),
+    ]).then(([statsRes, paramsRes, currentRes]) => {
+      if (currentRes.status === 'fulfilled') setCurrent(currentRes.value.data)
       if (statsRes.status === 'fulfilled') setStats(statsRes.value.data)
       if (paramsRes.status === 'fulfilled') {
         const map: Record<string, number> = {}
@@ -84,17 +88,16 @@ export default function Dashboard() {
 
   // Legal params
   const imm = params['IMM_VALUE'] ?? params['IMM'] ?? 500000
-  const uf = params['UF_VALUE'] ?? params['UF'] ?? 38500
-  const utm = params['UTM_VALUE'] ?? params['UTM'] ?? 67294
+  const formatIndicator = (i?: CurrentIndicator) => (i?.value != null ? formatCLP(i.value) : '—')
   const topeAfp = params['TOPE_IMPONIBLE_AFP_UF'] ?? params['TOPE_AFP_UF'] ?? 81.6
   const topeAfc = params['TOPE_IMPONIBLE_AFC_UF'] ?? params['TOPE_AFC_UF'] ?? 126.6
 
   const indicators = [
     { label: 'Ingreso Mínimo Mensual (IMM)', value: formatCLP(imm), unit: 'CLP' },
-    { label: 'Valor Unidad de Fomento (UF)', value: formatCLP(uf), unit: 'CLP' },
+    { label: 'Valor Unidad de Fomento (UF)', value: formatIndicator(current?.uf), unit: 'CLP' },
     { label: 'Tope Imponible AFP/Salud', value: topeAfp.toString(), unit: 'UF' },
     { label: 'Tope Imponible AFC', value: topeAfc.toString(), unit: 'UF' },
-    { label: 'Valor Unidad Tributaria Mensual (UTM)', value: formatCLP(utm), unit: 'CLP' },
+    { label: 'Valor Unidad Tributaria Mensual (UTM)', value: formatIndicator(current?.utm), unit: 'CLP' },
   ]
 
   return (
@@ -170,8 +173,9 @@ export default function Dashboard() {
               ))}
             </tbody>
           </table>
+          {current && <div className="mt-3"><IndicatorsStatus {...current} /></div>}
           <p className="text-xs text-gray-400 mt-3">
-            Valores configurados en <Link to="/legal" className="text-blue-600 hover:underline">IA Legal → Parámetros</Link>
+            Otros valores configurados en <Link to="/legal" className="text-blue-600 hover:underline">IA Legal → Parámetros</Link>
           </p>
         </div>
 

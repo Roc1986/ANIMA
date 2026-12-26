@@ -118,11 +118,12 @@ export default function SuperDashboard() {
   const handleSync = async () => {
     setSyncing(true)
     try {
-      await superAdminApi.syncIndicators()
-      toast.success('UF y UTM sincronizados correctamente')
+      const res = await superAdminApi.syncIndicators()
+      toast.success(res.data.message)
       await loadParams()
-    } catch {
-      toast.error('Error al sincronizar indicadores')
+    } catch (err) {
+      const detail = (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
+      toast.error(detail || 'Error al sincronizar indicadores')
     } finally {
       setSyncing(false)
     }
