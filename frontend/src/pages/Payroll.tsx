@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { payrollApi, employeesApi, reportsApi, aiLegalApi, indicatorsApi, Indicator, formatCLP, MONTHS, downloadBlob } from '../api/client'
+import { payrollApi, employeesApi, reportsApi, aiLegalApi, indicatorsApi, Indicator, PeriodIndicators, formatCLP, MONTHS, downloadBlob } from '../api/client'
 import { useAuth } from '../contexts/AuthContext'
 import { useForm, Controller } from 'react-hook-form'
 import toast from 'react-hot-toast'
@@ -8,6 +8,7 @@ import {
   ChevronDownIcon, ChevronRightIcon, ArrowsRightLeftIcon, EnvelopeIcon
 } from '@heroicons/react/24/outline'
 import DateInput from '../components/DateInput'
+import { PreviredReviewModal } from '../components/PreviredReviewModal'
 import { SearchableSelect, RHFSearchableSelect } from '../components/SearchableSelect'
 
 interface PayrollRun {
@@ -63,11 +64,8 @@ interface ReverseCalcResult {
   diferencia: number
 }
 
-interface Ley21735Alert { date: string; days_until: number; cap_pct: number; fapp_pct: number; total_pct: number }
-
 export default function Payroll() {
   const { isHR, isAdmin, isSuperAdmin } = useAuth()
-  const [ley21735Alerts, setLey21735Alerts] = useState<Ley21735Alert[]>([])
   const [runs, setRuns] = useState<PayrollRun[]>([])
   const [loading, setLoading] = useState(true)
   const [filterCompanyId, setFilterCompanyId] = useState<number | ''>('')
@@ -77,7 +75,8 @@ export default function Payroll() {
   const [reverseCalcResult, setReverseCalcResult] = useState<ReverseCalcResult | null>(null)
   const [reverseCalcProcessing, setReverseCalcProcessing] = useState(false)
   const [selectedRun, setSelectedRun] = useState<number | null>(null)
-  const [runDetail, setRunDetail] = useState<{ entries: PayrollEntry[]; total_liquido: number; total_costo_empresa: number; total_trabajadores: number } | null>(null)
+  const [runDetail, setRunDetail] = useState<{ entries: PayrollEntry[]; total_liquido: number; total_costo_empresa: number; total_trabajadores: number; aviso_tasas?: string | null; aportes_por_revisar?: boolean } | null>(null)
+  const [reviewRun, setReviewRun] = useState<PayrollRun | null>(null)
   const [processing, setProcessing] = useState(false)
   const [showAddEmployee, setShowAddEmployee] = useState<number | null>(null) // run_id
   const [employees, setEmployees] = useState<{ id: number; first_name: string; last_name: string }[]>([])
@@ -110,7 +109,7 @@ export default function Payroll() {
 
   const [createPeriodYear, setCreatePeriodYear] = useState(new Date().getFullYear())
   const [createPeriodMonth, setCreatePeriodMonth] = useState(new Date().getMonth() + 1)
-  const [periodValues, setPeriodValues] = useState<{ uf: Indicator; utm: Indicator } | null>(null)
+  const [periodValues, setPeriodValues] = useState<PeriodIndicators | null>(null)
   const [periodValuesLoading, setPeriodValuesLoading] = useState(false)
 
   const periodReady = periodValues?.uf.value != null && periodValues?.utm.value != null
@@ -119,7 +118,6 @@ export default function Payroll() {
     defaultValues: {
       period_year: new Date().getFullYear(),
       period_month: new Date().getMonth() + 1,
-      imm_value: 500000,
       payment_date: '',
     }
   })
@@ -139,7 +137,6 @@ export default function Payroll() {
 
   useEffect(() => {
     fetchRuns()
-    payrollApi.ley21735UpcomingChanges().then(r => setLey21735Alerts(r.data)).catch(() => {})
     employeesApi.list({ is_active: true }).then(r => setEmployees(r.data)).catch(() => {})
     if (isSuperAdmin()) {
       import('../api/client').then(({ api }) =>
@@ -161,7 +158,6 @@ export default function Payroll() {
       setPeriodValues(data)
       setValue('period_year', year)
       setValue('period_month', month)
-      setValue('imm_value', data.imm)
     }).catch(() => {}).finally(() => { if (!stale) setPeriodValuesLoading(false) })
     return () => { stale = true }
   }, [createPeriodYear, createPeriodMonth])
@@ -326,7 +322,7 @@ export default function Payroll() {
   }
 
   const onRecalculate = async (runId: number) => {
-    if (!confirm('¿Recalcular toda la nómina? Se borrarán los valores actuales y se recalculará con los parámetros vigentes del período.')) return
+    if (!confirm('¿Recalcular toda la nómina? Se borrarán las novedades del mes (días, horas extra, bonos y descuentos ingresados).\n\nPara corregir solo las tasas use «Comparar con Previred», que las conserva.')) return
     setProcessing(true)
     try {
       // Reopen to draft first, then recalculate
@@ -403,20 +399,6 @@ export default function Payroll() {
         </div>
       </div>
 
-      {/* Ley 21.735 rate change alert */}
-      {ley21735Alerts.map(alert => (
-        <div key={alert.date} className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 flex items-start gap-3">
-          <span className="text-amber-500 text-xl mt-0.5">⚠️</span>
-          <div className="text-sm text-amber-800">
-            <span className="font-semibold">Cambio de tasas Ley 21.735 el 1 {alert.date.slice(0, 7).replace('-', '/')}</span>
-            {' '}({alert.days_until === 0 ? 'hoy' : `en ${alert.days_until} días`}){': '}
-            Capitalización AFP empleador {alert.cap_pct}%, FAPP Expectativas Vida y SIS {alert.fapp_pct}%
-            {' '}(total empleador {alert.total_pct}%).
-            Las liquidaciones del período indicado aplicarán las nuevas tasas automáticamente.
-          </div>
-        </div>
-      ))}
-
       {/* Company filter — super admin only */}
       {isSuperAdmin() && companies.length > 0 && (
         <div className="card mb-4 py-3">
@@ -458,7 +440,7 @@ export default function Payroll() {
                 onClick={() => toggleRun(run.id)}
               >
                 {isOpen ? <ChevronDownIcon className="w-4 h-4 text-gray-400" /> : <ChevronRightIcon className="w-4 h-4 text-gray-400" />}
-                <div className="flex-1">
+                <div className="flex-1 min-w-[200px]">
                   <p className="font-semibold text-gray-800">
                     {MONTHS[run.period_month - 1]} {run.period_year}
                     {isSuperAdmin() && run.company_name && (
@@ -472,7 +454,7 @@ export default function Payroll() {
                   </p>
                 </div>
                 <span className={si.cls}>{si.label}</span>
-                <div className="flex gap-2" onClick={e => e.stopPropagation()}>
+                <div className="flex flex-wrap justify-end gap-2" onClick={e => e.stopPropagation()}>
                   {isHR && run.status === 'draft' && (
                     <button
                       onClick={() => onCalculate(run.id)}
@@ -502,6 +484,11 @@ export default function Payroll() {
                         Aprobar
                       </button>
                     </>
+                  )}
+                  {isAdmin && !['draft', 'cancelled'].includes(run.status) && (
+                    <button onClick={() => setReviewRun(run)} className="btn-secondary text-xs px-2 py-1.5">
+                      Comparar con Previred
+                    </button>
                   )}
                   {isAdmin && run.status === 'approved' && (
                     <button
@@ -562,6 +549,15 @@ export default function Payroll() {
               {/* Run detail */}
               {isOpen && runDetail && (
                 <div className="border-t border-gray-100">
+                  {runDetail.aviso_tasas && (
+                    <p className="bg-amber-50 text-amber-800 text-sm px-4 py-3">{runDetail.aviso_tasas}</p>
+                  )}
+                  {runDetail.aportes_por_revisar && isAdmin && (
+                    <p className="bg-amber-50 text-amber-800 text-sm px-4 py-3">
+                      Los aportes guardados no coinciden con las tasas de Previred de este mes.{' '}
+                      <button onClick={() => setReviewRun(run)} className="font-semibold underline">Ver las diferencias</button>
+                    </p>
+                  )}
                   {/* Summary */}
                   <div className="grid grid-cols-3 gap-4 p-4 bg-gray-50">
                     <div className="text-center">
@@ -674,6 +670,15 @@ export default function Payroll() {
           )
         })}
       </div>
+
+      {reviewRun && (
+        <PreviredReviewModal
+          runId={reviewRun.id}
+          periodo={`${MONTHS[reviewRun.period_month - 1]} ${reviewRun.period_year}`}
+          onClose={() => setReviewRun(null)}
+          onUpdated={() => { fetchRuns(); if (selectedRun === reviewRun.id) fetchRunDetail(reviewRun.id) }}
+        />
+      )}
 
       {/* Novedades del mes Modal */}
       {editingEntry && (
@@ -1041,6 +1046,7 @@ export default function Payroll() {
                     : periodValues?.uf.error || periodValues?.utm.error || 'No se pudieron consultar los valores del período.'}
                 </p>
               )}
+              {periodValues?.aviso_tasas && <p className="text-xs rounded-lg px-3 py-2 text-amber-800 bg-amber-50">{periodValues.aviso_tasas}</p>}
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="label">Valor UF (CLP)</label>
@@ -1052,7 +1058,7 @@ export default function Payroll() {
                 </div>
                 <div>
                   <label className="label">IMM (CLP)</label>
-                  <input className="input" type="number" step="1" {...register('imm_value', { required: true, valueAsNumber: true })} />
+                  <input className="input bg-gray-50" readOnly aria-label="Ingreso mínimo" value={periodValues?.imm.toLocaleString('es-CL') ?? '—'} />
                 </div>
                 <div>
                   <label className="label">Fecha de Pago</label>

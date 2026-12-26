@@ -14,7 +14,7 @@ from auth.jwt_handler import get_current_user, require_admin
 from models.user import User
 from dependencies import get_employee_or_404
 from models.document import Document, DocumentType
-from models.imm_value import IMMValue
+from services.previred_rates import imm_for_period
 from services.indicators import latest_uf_in_month
 from models.payroll import PayrollEntry, PayrollRun
 from services.pdf_generator import generate_finiquito_pdf
@@ -72,15 +72,6 @@ class FiniquitoCalculation(BaseModel):
     breakdown: dict
 
 
-def _get_imm_for_date(db: Session, ref_date: date) -> float:
-    """Returns the IMM vigente on a given date using historical table."""
-    row = db.query(IMMValue).filter(IMMValue.date <= ref_date).order_by(IMMValue.date.desc()).first()
-    if row:
-        return float(row.value)
-    param = db.query(LegalParameter).filter(LegalParameter.key == "imm_value").first()
-    return float(param.value) if param else 553553.0
-
-
 @router.get("/last-imponible/{employee_id}")
 def get_last_imponible(
     employee_id: int,
@@ -103,7 +94,7 @@ def get_last_imponible(
         # If gratificacion was not stored, recompute using legal 25% formula capped at IMM/12.
         # This mirrors the payroll calculator logic so the imponible matches the liquidación PDF.
         if stored_gratif == 0 and base > 0:
-            imm = _get_imm_for_date(db, date.today())
+            imm = imm_for_period(db, date.today().year, date.today().month)
             gratif_legal_max = (4.75 * imm) / 12.0  # CT Art. 50: tope mensual = 4.75 IMM / 12
             computed_gratif = min(base * 0.25, gratif_legal_max)
         else:
@@ -196,7 +187,7 @@ def calculate_finiquito(
 
     uf_value = latest_uf_in_month(db, data.termination_date)
     uf_cap = 90 * uf_value  # 90 UF cap for indemnización (Art. 163)
-    imm_value = _get_imm_for_date(db, data.termination_date)
+    imm_value = imm_for_period(db, data.termination_date.year, data.termination_date.month)
 
     # Calculate years of service
     hire = emp.hire_date

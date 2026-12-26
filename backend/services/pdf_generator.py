@@ -253,21 +253,31 @@ def generate_liquidacion_pdf(entry, employee, payroll_run, company=None) -> str:
     elements.append(Spacer(1, 10))
 
     # Aportes empleador box
-    from services.payroll_calculator import get_ley21735_rates as _get_rates, get_sis_rate as _get_sis
-    _cap_pct, _crp_pct = _get_rates(payroll_run.period_year, payroll_run.period_month)
-    _sis_pct = _get_sis(payroll_run.period_year, payroll_run.period_month)
+    # Las tasas mostradas son las que quedaron guardadas al calcular; las liquidaciones antiguas no las tienen.
+    tasas = (entry.breakdown or {}).get("tasas") or {}
+
+    def fila(nombre, monto, tasa=None):
+        pct = f" ({tasas[tasa]:.2f}%)".replace(".", ",") if tasa in tasas else ""
+        return [nombre + pct, _fmt_clp(monto)]
 
     employer_rows = [
         [section_header("APORTES EMPLEADOR (COSTO EMPRESA)", DARK_GRAY), ""],
-        ["Seguro Cesantía Empleador", _fmt_clp(entry.aporte_cesantia_empleador)],
-        [f"SIS (Seg. Invalidez y Sobrevivencia {_sis_pct*100:.2f}%)", _fmt_clp(entry.aporte_sis)],
+        fila("Seguro Cesantía Empleador", entry.aporte_cesantia_empleador, "cesantia_empleador"),
+        fila("SIS - Seguro de Invalidez y Sobrevivencia", entry.aporte_sis, "sis"),
     ]
-    # CRP (Cotización Rentabilidad Protegida 0.9%) — desde ago 2025, Campo 95 Previred
-    if _crp_pct > 0:
-        employer_rows.append([f"CRP (Cotiz. Rentabilidad Protegida {_crp_pct*100:.1f}%)", _fmt_clp(entry.aporte_seguro_social)])
-    # Capitalización Individual — desde ago 2025, va a cuenta AFP del trabajador
-    if _cap_pct > 0:
-        employer_rows.append([f"Capitalización Individual ({_cap_pct*100:.1f}%)", _fmt_clp(entry.aporte_empleador_afp_reforma)])
+    if entry.aporte_expectativa_vida is None:
+        if entry.aporte_seguro_social:
+            employer_rows.append(fila("Seguro Social Previsional", entry.aporte_seguro_social))
+    else:
+        employer_rows.append(fila("Seguro Social - Expectativa de Vida", entry.aporte_expectativa_vida, "expectativa_vida"))
+        if entry.aporte_rentabilidad_protegida:
+            employer_rows.append(fila("Seguro Social - Rentabilidad Protegida", entry.aporte_rentabilidad_protegida,
+                                      "rentabilidad_protegida"))
+    if entry.aporte_empleador_afp_reforma:
+        employer_rows.append(fila("Capitalización Individual Empleador", entry.aporte_empleador_afp_reforma,
+                                  "capitalizacion_empleador"))
+    if entry.aporte_mutual_isl:
+        employer_rows.append(fila("Seguro de Accidentes (Mutual / ISL)", entry.aporte_mutual_isl))
     employer_rows.append([
         Paragraph("<b>TOTAL COSTO EMPRESA</b>", ParagraphStyle("TC", fontSize=9, fontName="Helvetica-Bold")),
         Paragraph(f"<b>{_fmt_clp(entry.total_costo_empleador)}</b>", ParagraphStyle("TC", fontSize=9, fontName="Helvetica-Bold", alignment=TA_RIGHT)),

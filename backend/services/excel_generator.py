@@ -40,7 +40,27 @@ def _money_format(ws, cell):
     cell.number_format = '#,##0'
 
 
-def generate_previred_excel(run, entries, employees: Dict, company=None) -> str:
+def _montos_previred(entry, tasas) -> dict:
+    """Bases con tope y aportes a declarar. Una liquidación antigua, sin detalle, usa las tasas del mes."""
+    renta = int(float(entry.remuneracion_imponible or 0))
+    detalle = entry.breakdown or {}
+    base = min(renta, int(detalle.get("base_afp") or renta))
+    guardado = entry.aporte_expectativa_vida is not None
+
+    def aporte(campo, tasa):
+        return int(getattr(entry, campo) or 0) if guardado else round(base * tasa / 100)
+
+    return {
+        "base_afp": base,
+        "base_afc": min(renta, int(detalle.get("base_afc") or renta)),
+        "capitalizacion": aporte("aporte_empleador_afp_reforma", tasas.capitalizacion_empleador),
+        "sis": aporte("aporte_sis", tasas.sis),
+        "vida": aporte("aporte_expectativa_vida", tasas.expectativa_vida),
+        "rentabilidad": aporte("aporte_rentabilidad_protegida", tasas.rentabilidad_protegida),
+    }
+
+
+def generate_previred_excel(run, entries, employees: Dict, tasas, company=None) -> str:
     """
     Generate Previred-compatible Excel file.
     Format based on Previred manual de carga masiva.
@@ -63,11 +83,11 @@ def generate_previred_excel(run, entries, employees: Dict, company=None) -> str:
 
     headers = [
         "RUT Trabajador", "Nombre", "Apellido Paterno", "Apellido Materno",
-        "AFP", "Renta Imponible AFP", "Cotización AFP", "Mayor Retención (0.1%)", "Cotización AFP Total",
+        "AFP", "Renta Imponible AFP", "Cotización AFP", "Capitalización Empleador", "Cotización AFP Total",
         "Sistema Salud", "Renta Imponible Salud", "Cotización Salud",
         "Seg. Cesantía Trabajador", "Seg. Cesantía Empleador",
-        "SIS Empleador (1.62%)", "Días Trabajados", "Renta Bruta",
-        "Renta Tributable", "IUSC",
+        f"SIS Empleador ({tasas.sis:.2f}%)", "Días Trabajados", "Renta Bruta",
+        "Renta Tributable", "IUSC", "Expectativa de Vida", "Rentabilidad Protegida",
     ]
 
     font, fill, align = _header_style(wb)
@@ -84,14 +104,13 @@ def generate_previred_excel(run, entries, employees: Dict, company=None) -> str:
         if not emp:
             continue
 
-        import math as _math
         rut_clean = emp.rut.replace(".", "")
-        renta_imp    = int(float(entry.remuneracion_imponible))
+        montos = _montos_previred(entry, tasas)
+        renta_imp    = montos["base_afp"]
         cot_afp_base = int(float(entry.descuento_afp))
-        mayor_ret    = _math.ceil(renta_imp * 0.001)
+        mayor_ret    = montos["capitalizacion"]
         cot_afp_total = cot_afp_base + mayor_ret
-        from services.payroll_calculator import get_sis_rate as _get_sis
-        cot_sis_real = round(renta_imp * _get_sis(run.period_year, run.period_month))
+        cot_sis_real = montos["sis"]
 
         ws.cell(row=row, column=1,  value=rut_clean)
         ws.cell(row=row, column=2,  value=emp.first_name)
@@ -112,9 +131,11 @@ def generate_previred_excel(run, entries, employees: Dict, company=None) -> str:
         ws.cell(row=row, column=17, value=int(float(entry.total_haberes)))
         ws.cell(row=row, column=18, value=int(float(entry.remuneracion_tributable)))
         ws.cell(row=row, column=19, value=int(float(entry.impuesto_unico)))
+        ws.cell(row=row, column=20, value=montos["vida"])
+        ws.cell(row=row, column=21, value=montos["rentabilidad"])
 
         # Format money columns
-        for col in [6, 7, 8, 9, 11, 12, 13, 14, 15, 17, 18, 19]:
+        for col in [6, 7, 8, 9, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21]:
             ws.cell(row=row, column=col).number_format = '#,##0'
 
         # Alternate row colors
@@ -129,15 +150,15 @@ def generate_previred_excel(run, entries, employees: Dict, company=None) -> str:
     ws.cell(row=total_row, column=1, value="TOTALES")
     ws.cell(row=total_row, column=1).font = Font(bold=True)
 
-    for col in [6, 7, 8, 9, 11, 12, 13, 14, 15, 17, 18, 19]:
+    for col in [6, 7, 8, 9, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21]:
         col_letter = get_column_letter(col)
         ws.cell(row=total_row, column=col, value=f"=SUM({col_letter}3:{col_letter}{total_row-1})")
         ws.cell(row=total_row, column=col).number_format = '#,##0'
         ws.cell(row=total_row, column=col).font = Font(bold=True)
         ws.cell(row=total_row, column=col).fill = PatternFill("solid", fgColor=LIGHT_BLUE)
 
-    # Column widths (19 columns now)
-    col_widths = [14, 15, 18, 18, 10, 16, 14, 16, 16, 12, 16, 14, 16, 16, 16, 10, 14, 16, 10]
+    # Column widths (21 columns)
+    col_widths = [14, 15, 18, 18, 10, 16, 14, 16, 16, 12, 16, 14, 16, 16, 16, 10, 14, 16, 10, 16, 16]
     for i, w in enumerate(col_widths, 1):
         ws.column_dimensions[get_column_letter(i)].width = w
 
@@ -224,15 +245,12 @@ def _fmt_date(d) -> str:
         return ""
 
 
-def generate_previred_txt(run, entries, employees: Dict) -> str:
+def generate_previred_txt(run, entries, employees: Dict, tasas) -> str:
     """
     Formato Estándar Largo Variable por Separador — 105 campos, separador ';'.
     Versión actualizada con campos 93 (Tipo Jornada) y 94 (Expectativa de Vida).
     Referencia: Manual Previred v58+ con reforma previsional 2025.
     """
-    import math as _math
-    from services.payroll_calculator import get_ley21735_rates, get_sis_rate
-
     filename = f"previred_{run.period_year}_{run.period_month:02d}_{uuid.uuid4().hex[:8]}.txt"
     filepath = os.path.join(UPLOAD_DIR, filename)
 
@@ -262,15 +280,13 @@ def generate_previred_txt(run, entries, employees: Dict) -> str:
         # Para Isapre, el nombre específico está en emp.isapre_name (ej: "Consalud", "Banmedica")
         isapre_name_key = str(emp.isapre_name or "").strip().lower()
 
-        renta_imp     = int(float(entry.remuneracion_imponible or 0))
+        montos        = _montos_previred(entry, tasas)
+        renta_imp     = montos["base_afp"]
         cot_afp_base  = int(float(entry.descuento_afp or 0))
-        mayor_ret     = _math.ceil(renta_imp * 0.001)   # 0.1% mayor retención (ceil)
-        cot_afp_total = cot_afp_base + mayor_ret
-        _sis_rate     = get_sis_rate(run.period_year, run.period_month)
-        cot_sis       = round(renta_imp * _sis_rate)     # SIS tasa vigente por período
-        _cap_pct, _crp_pct = get_ley21735_rates(run.period_year, run.period_month)
-        exp_vida      = round(renta_imp * 0.009)         # Cotización Expectativa de Vida (0.9%)
-        crp           = round(renta_imp * _crp_pct)      # CRP empleador campo 95 (0.9% desde ago 2025)
+        cot_afp_total = cot_afp_base + montos["capitalizacion"]
+        cot_sis       = montos["sis"]
+        exp_vida      = montos["vida"]
+        crp           = montos["rentabilidad"]
         cot_salud     = int(float(entry.descuento_salud or 0))
         cot_cesantia  = int(float(entry.descuento_cesantia or 0))
         afc_emp       = int(float(entry.aporte_cesantia_empleador or 0))
@@ -311,8 +327,8 @@ def generate_previred_txt(run, entries, employees: Dict) -> str:
         # ── Bloque 2: AFP (campos 26-39) ──────────────────────────────────────
         f[25] = afp_code         # 26 Código AFP
         f[26] = str(renta_imp)   # 27 Renta Imponible AFP
-        f[27] = str(cot_afp_total)  # 28 Cot. Obligatoria AFP (incluye 0.1% mayor retención)
-        f[28] = str(cot_sis)     # 29 SIS empleador (1.62%)
+        f[27] = str(cot_afp_total)  # 28 Cot. Obligatoria AFP (incluye capitalización del empleador)
+        f[28] = str(cot_sis)     # 29 SIS empleador
         f[29] = "0"              # 30 Cuenta Ahorro Voluntario AFP
         f[30] = "0"              # 31 Renta Imp. Sustitutiva AFP
         f[31] = "0"              # 32 Tasa Pactada
@@ -379,7 +395,7 @@ def generate_previred_txt(run, entries, employees: Dict) -> str:
         for i in range(82, 92):
             f[i] = "0"
         f[92] = "1"              # 93 Tipo Jornada (1=Completa, 2=Parcial)
-        f[93] = str(exp_vida)    # 94 Cotización Expectativa de Vida (0.9%)
+        f[93] = str(exp_vida)    # 94 Cotización Expectativa de Vida
         f[94] = str(crp)         # 95 CRP — Cotización con Rentabilidad Protegida (empleador)
 
         # ── Bloque 9: Mutualidad (campos 96-99) ───────────────────────────────
@@ -392,7 +408,7 @@ def generate_previred_txt(run, entries, employees: Dict) -> str:
         f[98] = "0"   # 99 Sucursal pago Mutual
 
         # ── Bloque 10: Seguro Cesantía (campos 100-102) ───────────────────────
-        f[99]  = str(renta_imp)       # 100 Renta Imponible SC
+        f[99]  = str(montos["base_afc"])      # 100 Renta Imponible SC
         f[100] = str(cot_cesantia)    # 101 Aporte Trabajador SC
         f[101] = str(afc_emp)         # 102 Aporte Empleador SC
 

@@ -6,8 +6,8 @@ from auth.jwt_handler import get_current_user
 from database import get_db
 from models.indicator_sync import IndicatorSync
 from models.user import User
-from routers.payroll import _get_imm_for_period
 from services import indicators
+from services.previred_rates import imm_for_period, tasas_periodo
 
 router = APIRouter()
 
@@ -31,7 +31,10 @@ def current(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
         data["last_success_at"] = state.last_success_at if state else None
         # El detalle técnico del error queda en el registro; aquí basta saber que falló.
         data["last_attempt_failed"] = bool(state and state.last_attempt_at != state.last_success_at)
-    return result
+    hoy = indicators.today_chile()
+    tasas = tasas_periodo(db, hoy.year, hoy.month)
+    return {**result, "imm": imm_for_period(db, hoy.year, hoy.month), "tope_afp_uf": tasas.tope_afp_uf,
+            "tope_afc_uf": tasas.tope_afc_uf, "aviso_tasas": tasas.aviso}
 
 
 @router.get("/period")
@@ -45,5 +48,6 @@ def period(
     return {
         "uf": _read(indicators.uf_row_for_period, db, year, month),
         "utm": _read(indicators.utm_row_for_period, db, year, month),
-        "imm": _get_imm_for_period(db, year, month),
+        "imm": imm_for_period(db, year, month),
+        "aviso_tasas": tasas_periodo(db, year, month).aviso,
     }

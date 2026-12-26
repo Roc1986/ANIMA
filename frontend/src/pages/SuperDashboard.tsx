@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { superAdminApi, payrollApi } from '../api/client'
+import { PreviredRatesCard } from '../components/PreviredRatesCard'
+import { isAutomaticParam } from '../utils/legalParams'
 import toast from 'react-hot-toast'
 import {
   BuildingStorefrontIcon,
@@ -242,12 +244,14 @@ export default function SuperDashboard() {
         </div>
       )}
 
+      <PreviredRatesCard onSaved={loadParams} />
+
       {/* Global Legal Parameters */}
       <div className="card mb-8">
         <div className="flex items-center justify-between mb-4">
           <div>
             <h2 className="font-semibold text-gray-800">Parámetros Legales Globales</h2>
-            <p className="text-xs text-gray-400 mt-0.5">UF y UTM se actualizan automáticamente. IMM requiere actualización manual cuando cambia por ley.</p>
+            <p className="text-xs text-gray-400 mt-0.5">UF y UTM se actualizan automáticamente. El ingreso mínimo, las AFP, el SIS, la cesantía y los topes vienen de las tasas Previred del mes.</p>
           </div>
           <button
             onClick={handleSync}
@@ -313,7 +317,7 @@ export default function SuperDashboard() {
                           <button onClick={() => handleSaveParam(p.key)} className="text-xs text-green-600 hover:text-green-800 font-medium">Guardar</button>
                           <button onClick={() => setEditKey(null)} className="text-xs text-gray-400 hover:text-gray-600">Cancelar</button>
                         </div>
-                      ) : (
+                      ) : !isAutomaticParam(p.key) && (
                         <button onClick={() => { setEditKey(p.key); setEditValue(String(p.value)) }} className="text-xs text-blue-500 hover:text-blue-700">Editar</button>
                       )}
                     </td>

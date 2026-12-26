@@ -4,6 +4,7 @@ import { IndicatorsStatus } from '../components/IndicatorsStatus'
 import { useAuth } from '../contexts/AuthContext'
 import toast from 'react-hot-toast'
 import { ScaleIcon, SparklesIcon, PencilIcon, CheckIcon } from '@heroicons/react/24/outline'
+import { isAutomaticParam } from '../utils/legalParams'
 
 interface LegalParam {
   id: number
@@ -33,7 +34,6 @@ interface AIAnalysis {
 export default function LegalUpdates() {
   const { isSuperAdmin } = useAuth()
   const canEdit = isSuperAdmin()
-  const AUTOMATIC_KEYS = ['UF', 'UTM']
   const [params, setParams] = useState<LegalParam[]>([])
   const [loading, setLoading] = useState(true)
   const [seeding, setSeeding] = useState(false)
@@ -231,7 +231,7 @@ export default function LegalUpdates() {
                         <p className="text-xs text-gray-600 mt-1">{change.reason}</p>
                         <p className="text-xs text-blue-500 mt-0.5">Fuente: {change.source}</p>
                       </div>
-                      {canEdit && !AUTOMATIC_KEYS.includes(change.key) && (
+                      {canEdit && !isAutomaticParam(change.key) && (
                         <button
                           onClick={() => { setEditingKey(change.key); setEditValue(String(change.new_value)) }}
                           className="shrink-0 btn-primary text-xs px-3 py-1.5 bg-green-700 hover:bg-green-800"
@@ -343,7 +343,7 @@ export default function LegalUpdates() {
                       <span className="font-semibold text-gray-900 text-sm min-w-[80px] text-right">
                         {Number(param.value).toLocaleString('es-CL')}
                       </span>
-                      {canEdit && !AUTOMATIC_KEYS.includes(param.key) && (
+                      {canEdit && !isAutomaticParam(param.key) && (
                         <button
                           onClick={() => { setEditingKey(param.key); setEditValue(String(param.value)) }}
                           className="text-gray-300 hover:text-gray-600 transition-colors"

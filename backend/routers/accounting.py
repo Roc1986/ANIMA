@@ -201,7 +201,10 @@ def generate_pago_cotizaciones(
     total_cesantia_trabajador = sum(float(e.descuento_cesantia or 0) for e in entries)
     total_cesantia_empleador = sum(float(e.aporte_cesantia_empleador or 0) for e in entries)
     total_sis = sum(float(e.aporte_sis or 0) for e in entries)
-    total_banco = total_afp + total_salud + total_cesantia_trabajador + total_cesantia_empleador + total_sis
+    total_seguro_social = sum(float(e.aporte_seguro_social or 0) for e in entries)
+    total_reforma_afp = sum(float(e.aporte_empleador_afp_reforma or 0) for e in entries)
+    total_banco = (total_afp + total_salud + total_cesantia_trabajador + total_cesantia_empleador
+                   + total_sis + total_seguro_social + total_reforma_afp)
 
     accounts = db.query(AccountingAccount).filter(
         AccountingAccount.company_id == company_id,
@@ -228,6 +231,8 @@ def generate_pago_cotizaciones(
         (_get_account_by_code(db, company_id, "2-01-005"), "Cesantía Trabajador por Pagar", total_cesantia_trabajador, 0),
         (_get_account_by_code(db, company_id, "2-01-006"), "Cesantía Empleador por Pagar", total_cesantia_empleador, 0),
         (_get_account_by_code(db, company_id, "2-01-007"), "SIS por Pagar", total_sis, 0),
+        (_get_account_by_code(db, company_id, "2-01-009"), "Seguro Social Ley 21.735 por Pagar", total_seguro_social, 0),
+        (_get_account_by_code(db, company_id, "2-01-010"), "Reforma AFP Empleador por Pagar", total_reforma_afp, 0),
         (_get_account_by_code(db, company_id, "1-01-001"), "Banco / Cuenta Corriente", 0, total_banco),
     ]
 

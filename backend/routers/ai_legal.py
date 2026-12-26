@@ -10,8 +10,11 @@ from models.legal_params import LegalParameter, LegalParamAudit
 from auth.jwt_handler import get_current_user, require_admin, require_super_admin
 from models.user import User
 from services.ai_service import AILegalService
+from services.previred_rates import es_parametro_previred, sync_legal_params
 
 router = APIRouter()
+
+PARAMETRO_PREVIRED = "Este valor viene de las tasas mensuales de Previred. Cámbielo en Super Admin → Tasas Previred."
 
 
 class LegalParamUpdate(BaseModel):
@@ -55,20 +58,21 @@ def seed_legal_parameters(
     today = date_type.today()
     defaults = [
         # Valores base
-        {"key": "IMM", "value": 500000, "description": "Ingreso Mínimo Mensual", "unit": "CLP", "source": "DFL N°4/2024"},
+        {"key": "IMM", "value": 553553, "description": "Ingreso Mínimo Mensual", "unit": "CLP", "source": "Previred"},
         {"key": "UF", "value": 38500, "description": "Unidad de Fomento (referencial)", "unit": "CLP", "source": "CMF"},
         {"key": "UTM", "value": 67294, "description": "Unidad Tributaria Mensual", "unit": "CLP", "source": "SII"},
         # Topes imponibles en UF
-        {"key": "TOPE_IMPONIBLE_AFP_UF", "value": 81.6, "description": "Tope imponible AFP en UF", "unit": "UF", "source": "SP"},
-        {"key": "TOPE_IMPONIBLE_SALUD_UF", "value": 81.6, "description": "Tope imponible salud en UF", "unit": "UF", "source": "FONASA"},
+        {"key": "TOPE_IMPONIBLE_AFP_UF", "value": 90.0, "description": "Tope imponible AFP en UF", "unit": "UF", "source": "SP"},
+        {"key": "TOPE_IMPONIBLE_SALUD_UF", "value": 90.0, "description": "Tope imponible salud en UF", "unit": "UF", "source": "FONASA"},
+        {"key": "TOPE_IMPONIBLE_AFC_UF", "value": 135.2, "description": "Tope imponible seguro de cesantía en UF", "unit": "UF", "source": "AFC"},
         # AFP rates
         {"key": "AFP_HABITAT", "value": 11.27, "description": "Tasa AFP Habitat", "unit": "%", "source": "SP"},
-        {"key": "AFP_PROVIDA", "value": 11.44, "description": "Tasa AFP Provida", "unit": "%", "source": "SP"},
+        {"key": "AFP_PROVIDA", "value": 11.45, "description": "Tasa AFP Provida", "unit": "%", "source": "SP"},
         {"key": "AFP_CAPITAL", "value": 11.44, "description": "Tasa AFP Capital", "unit": "%", "source": "SP"},
         {"key": "AFP_CUPRUM", "value": 11.44, "description": "Tasa AFP Cuprum", "unit": "%", "source": "SP"},
         {"key": "AFP_PLANVITAL", "value": 11.16, "description": "Tasa AFP PlanVital", "unit": "%", "source": "SP"},
         {"key": "AFP_MODEL", "value": 10.58, "description": "Tasa AFP Model", "unit": "%", "source": "SP"},
-        {"key": "AFP_UNO", "value": 10.49, "description": "Tasa AFP Uno", "unit": "%", "source": "SP"},
+        {"key": "AFP_UNO", "value": 10.46, "description": "Tasa AFP Uno", "unit": "%", "source": "SP"},
         # Salud
         {"key": "TASA_SALUD", "value": 7.0, "description": "Tasa cotización salud trabajador", "unit": "%", "source": "FONASA"},
         # Cesantía
@@ -76,7 +80,7 @@ def seed_legal_parameters(
         {"key": "CESANTIA_EMPLEADOR_INDEFINIDO", "value": 2.4, "description": "Seguro Cesantía empleador contrato indefinido", "unit": "%", "source": "AFC"},
         {"key": "CESANTIA_EMPLEADOR_PLAZO_FIJO", "value": 3.0, "description": "Seguro Cesantía empleador contrato plazo fijo", "unit": "%", "source": "AFC"},
         # SIS
-        {"key": "SIS_EMPLEADOR", "value": 1.62, "description": "Seguro Invalidez y Sobrevivencia empleador", "unit": "%", "source": "SP"},
+        {"key": "SIS_EMPLEADOR", "value": 1.79, "description": "Seguro Invalidez y Sobrevivencia empleador", "unit": "%", "source": "SP"},
         # Gratificación
         {"key": "GRATIFICACION_TOPE_IMM_MULTIPLICADOR", "value": 4.75, "description": "Tope gratificación legal en IMM", "unit": "IMM", "source": "CT art.50"},
         {"key": "GRATIFICACION_PORCENTAJE", "value": 25.0, "description": "Porcentaje gratificación legal mensual", "unit": "%", "source": "CT art.50"},
@@ -95,6 +99,7 @@ def seed_legal_parameters(
         )
         db.add(param)
     db.commit()
+    sync_legal_params(db)
     return {"message": f"Seeded {len(defaults)} parámetros legales"}
 
 
@@ -105,6 +110,8 @@ def update_legal_parameter(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_super_admin),
 ):
+    if es_parametro_previred(key):
+        raise HTTPException(status_code=400, detail=PARAMETRO_PREVIRED)
     param = db.query(LegalParameter).filter(
         LegalParameter.key == key,
         LegalParameter.is_active == True,
@@ -173,6 +180,8 @@ async def propose_parameter_update(
     current_user: User = Depends(require_admin),
 ):
     """Propose a parameter update (pending admin approval)."""
+    if es_parametro_previred(key):
+        raise HTTPException(status_code=400, detail=PARAMETRO_PREVIRED)
     param = db.query(LegalParameter).filter(LegalParameter.key == key, LegalParameter.is_active == True, LegalParameter.company_id == None).first()
     if not param:
         raise HTTPException(status_code=404, detail="Parámetro no encontrado")
@@ -203,6 +212,9 @@ def approve_proposal(
         raise HTTPException(status_code=404, detail="Propuesta no encontrada")
     if audit.approved_by is not None:
         raise HTTPException(status_code=400, detail="Propuesta ya procesada")
+
+    if data.approved and es_parametro_previred(audit.parameter_key):
+        raise HTTPException(status_code=400, detail=PARAMETRO_PREVIRED)
 
     from datetime import datetime
     audit.approved_by = current_user.id

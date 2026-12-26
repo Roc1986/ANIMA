@@ -101,7 +101,9 @@ export const payrollApi = {
     api.get('/api/payroll/iusc-table', { params: { utm_value: utmValue } }),
   updateParams: (id: number, data: { imm_value?: number; uf_value?: number; utm_value?: number }) =>
     api.patch(`/api/payroll/${id}/params`, data),
-  ley21735UpcomingChanges: () => api.get('/api/payroll/ley21735/upcoming-changes'),
+  comparePrevired: (id: number) => api.get(`/api/payroll/${id}/tasas-previred`),
+  applyPrevired: (id: number, alcance: 'empleador' | 'completo') =>
+    api.post(`/api/payroll/${id}/tasas-previred`, { alcance }),
 }
 
 // --- Attendance ---
@@ -316,8 +318,43 @@ export interface CurrentIndicator extends Indicator {
   last_attempt_failed: boolean
 }
 
+export interface CurrentIndicators {
+  uf: CurrentIndicator
+  utm: CurrentIndicator
+  imm: number
+  tope_afp_uf: number
+  tope_afc_uf: number
+  aviso_tasas: string | null
+}
+
+export interface PeriodIndicators { uf: Indicator; utm: Indicator; imm: number; aviso_tasas: string | null }
+
 export const indicatorsApi = {
-  current: () => api.get<{ uf: CurrentIndicator; utm: CurrentIndicator }>('/api/indicators/current'),
+  current: () => api.get<CurrentIndicators>('/api/indicators/current'),
   period: (year: number, month: number) =>
-    api.get<{ uf: Indicator; utm: Indicator; imm: number }>('/api/indicators/period', { params: { year, month } }),
+    api.get<PeriodIndicators>('/api/indicators/period', { params: { year, month } }),
+}
+
+// --- Tasas mensuales de Previred ---
+export interface PreviredRates {
+  year: number
+  month: number
+  sis: number
+  expectativa_vida: number
+  rentabilidad_protegida: number
+  capitalizacion_empleador: number
+  afp: Record<string, number>
+  tope_afp_uf: number
+  tope_afc_uf: number
+  imm: number
+  cesantia_trabajador: number
+  cesantia_empleador_indefinido: number
+  cesantia_empleador_plazo_fijo: number
+  cesantia_empleador_11_anos: number
+  editada: boolean
+}
+
+export const previredRatesApi = {
+  list: () => api.get<{ meses: PreviredRates[]; aviso: string | null }>('/api/previred-rates/'),
+  save: (r: PreviredRates) => api.put(`/api/previred-rates/${r.year}/${r.month}`, r),
 }

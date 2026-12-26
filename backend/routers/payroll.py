@@ -1,42 +1,31 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from typing import List, Optional
+from typing import List, Literal, Optional
 from pydantic import BaseModel
 
 from database import get_db
 from models.payroll import PayrollRun, PayrollEntry, PayrollStatus
 from models.employee import Employee
 from models.contract import Contract
-from models.legal_params import LegalParameter
 from schemas.payroll import (
     PayrollRunCreate, PayrollRunOut, PayrollEntryOut,
     PayrollRunDetail, PayrollCalculateRequest
 )
 from auth.jwt_handler import get_current_user, require_admin
 from models.user import User
+from models.accounting import JournalEntry
 from models.company import Company
 from models.document import Document, DocumentType
-from services.payroll_calculator import ChileanPayrollCalculator, _LEY21735_SCHEDULE, get_ley21735_rates
+from services.payroll_calculator import ChileanPayrollCalculator
+from services.payroll_update import aplicar, comparar, legal_params as legal_params_de
+from services.previred_rates import imm_for_period, tasas_periodo
 from services.pdf_generator import generate_liquidacion_pdf
 from fastapi.responses import FileResponse
 from dependencies import filter_by_company
-from models.imm_value import IMMValue
-from services.indicators import uf_row_for_period, uf_row_today, utm_row_for_period, utm_row_today
+from services.indicators import today_chile, uf_row_for_period, uf_row_today, utm_row_for_period, utm_row_today
 import os
 
 router = APIRouter()
-
-
-def _get_imm_for_period(db: Session, year: int, month: int) -> float:
-    """Returns the IMM value vigente for a given payroll period."""
-    from datetime import date
-    period_date = date(year, month, 1)
-    row = db.query(IMMValue).filter(IMMValue.date <= period_date).order_by(IMMValue.date.desc()).first()
-    if row:
-        return float(row.value)
-    # Fallback to global param
-    param = db.query(LegalParameter).filter(LegalParameter.key == "imm_value").first()
-    return float(param.value) if param else 553553.0
 
 
 def _get_uf_for_period(db: Session, year: int, month: int) -> float:
@@ -45,34 +34,6 @@ def _get_uf_for_period(db: Session, year: int, month: int) -> float:
 
 def _get_utm_for_period(db: Session, year: int, month: int) -> float:
     return float(utm_row_for_period(db, year, month).value)
-
-
-def _get_legal_params(db: Session) -> dict:
-    params = db.query(LegalParameter).filter(
-        LegalParameter.is_active == True,
-        LegalParameter.company_id == None,
-    ).all()
-    return {p.key: float(p.value) for p in params}
-
-
-@router.get("/ley21735/upcoming-changes")
-def get_upcoming_rate_changes(current_user: User = Depends(get_current_user)):
-    """Returns Ley 21.735 rate changes within the next 60 days."""
-    from datetime import date
-    today = date.today()
-    alerts = []
-    for start_y, start_m, cap, fapp in _LEY21735_SCHEDULE:
-        change_date = date(start_y, start_m, 1)
-        days_until = (change_date - today).days
-        if 0 <= days_until <= 60:
-            alerts.append({
-                "date": str(change_date),
-                "days_until": days_until,
-                "cap_pct": cap * 100,
-                "fapp_pct": fapp * 100,
-                "total_pct": (cap + fapp) * 100,
-            })
-    return alerts
 
 
 @router.get("/iusc-table")
@@ -140,9 +101,8 @@ def create_payroll_run(
     run_data = data.model_dump()
     run_data['company_id'] = company_id
 
-    # UF and UTM always come from the published values of the period
-    if not run_data.get('imm_value') or float(run_data.get('imm_value', 0)) <= 0:
-        run_data['imm_value'] = _get_imm_for_period(db, data.period_year, data.period_month)
+    # UF, UTM and IMM always come from the published values of the period
+    run_data['imm_value'] = imm_for_period(db, data.period_year, data.period_month)
     run_data['uf_value'] = _get_uf_for_period(db, data.period_year, data.period_month)
     run_data['utm_value'] = _get_utm_for_period(db, data.period_year, data.period_month)
 
@@ -173,7 +133,63 @@ def get_payroll_run(
         total_liquido=total_liquido,
         total_costo_empresa=total_costo,
         total_trabajadores=len(entries),
+        aviso_tasas=tasas_periodo(db, run.period_year, run.period_month).aviso,
+        aportes_por_revisar=_aportes_por_revisar(db, run) if entries else False,
     )
+
+
+def _aportes_por_revisar(db: Session, run: PayrollRun) -> bool:
+    """True si los aportes guardados no son los de las tasas oficiales del mes."""
+    if not tasas_periodo(db, run.period_year, run.period_month).cargadas:
+        return False
+    try:
+        return comparar(db, run, "empleador")["hay_cambios"]
+    except HTTPException:  # sin la UF del mes no se puede comparar
+        return False
+
+
+def _nomina_calculada(db: Session, run_id: int, user: User) -> PayrollRun:
+    run = filter_by_company(db.query(PayrollRun).filter(PayrollRun.id == run_id), PayrollRun, user).first()
+    if not run:
+        raise HTTPException(status_code=404, detail="Nómina no encontrada")
+    if run.status in (PayrollStatus.draft, PayrollStatus.cancelled):
+        raise HTTPException(status_code=400, detail="La nómina debe estar calculada o aprobada")
+    aviso = tasas_periodo(db, run.period_year, run.period_month).aviso
+    if aviso:
+        raise HTTPException(status_code=409, detail=aviso)
+    return run
+
+
+@router.get("/{run_id}/tasas-previred")
+def comparar_con_previred(
+    run_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """Compara la nómina guardada con las tasas oficiales de su mes. No guarda nada."""
+    run = _nomina_calculada(db, run_id, current_user)
+    return {
+        **{a: comparar(db, run, a) for a in ("empleador", "completo")},
+        # Los asientos ya generados no se modifican solos.
+        "tiene_asientos": db.query(JournalEntry).filter(JournalEntry.payroll_run_id == run_id).first() is not None,
+    }
+
+
+class ActualizarTasasRequest(BaseModel):
+    alcance: Literal["empleador", "completo"]
+
+
+@router.post("/{run_id}/tasas-previred")
+def actualizar_con_previred(
+    run_id: int,
+    req: ActualizarTasasRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """Aplica las tasas oficiales conservando las novedades y el estado de la nómina."""
+    run = _nomina_calculada(db, run_id, current_user)
+    n = aplicar(db, run, req.alcance, current_user.id)
+    return {"message": f"{n} liquidaciones actualizadas", "actualizadas": n}
 
 
 @router.post("/{run_id}/calculate")
@@ -191,7 +207,7 @@ def calculate_payroll(
         raise HTTPException(status_code=400, detail="La nómina ya fue calculada o aprobada")
 
     # Refresh historical values from tables (ensures recalculate picks up correct period values)
-    historical_imm = _get_imm_for_period(db, run.period_year, run.period_month)
+    historical_imm = imm_for_period(db, run.period_year, run.period_month)
     historical_uf = _get_uf_for_period(db, run.period_year, run.period_month)
     historical_utm = _get_utm_for_period(db, run.period_year, run.period_month)
     run.imm_value = historical_imm
@@ -199,7 +215,7 @@ def calculate_payroll(
     run.utm_value = historical_utm
     db.flush()
 
-    legal_params = _get_legal_params(db)
+    legal_params = legal_params_de(db)
     calculator = ChileanPayrollCalculator(
         uf_value=historical_uf,
         utm_value=historical_utm,
@@ -207,6 +223,7 @@ def calculate_payroll(
         legal_params=legal_params,
         period_year=run.period_year,
         period_month=run.period_month,
+        tasas=tasas_periodo(db, run.period_year, run.period_month),
     )
 
     employees = db.query(Employee).filter(
@@ -306,7 +323,7 @@ def add_or_update_entry(
     ct_raw = str(contract.contract_type) if contract else "indefinido"
     contract_type = ct_raw.split('.')[-1] if '.' in ct_raw else ct_raw
 
-    legal_params = _get_legal_params(db)
+    legal_params = legal_params_de(db)
     calculator = ChileanPayrollCalculator(
         uf_value=float(run.uf_value),
         utm_value=float(run.utm_value),
@@ -314,6 +331,7 @@ def add_or_update_entry(
         legal_params=legal_params,
         period_year=run.period_year,
         period_month=run.period_month,
+        tasas=tasas_periodo(db, run.period_year, run.period_month),
     )
 
     try:
@@ -456,19 +474,27 @@ def reverse_calculate(
     Calculates the required gross salary (sueldo base) to achieve a desired net pay (líquido).
     Uses iterative bisection to converge within $1.
     """
-    legal_params = _get_legal_params(db)
+    legal_params = legal_params_de(db)
 
     # Use current reference values (approximate if no run context available)
     uf_value = float(uf_row_today(db).value)
     utm_value = float(utm_row_today(db).value)
-    imm_value = legal_params.get("IMM", legal_params.get("IMM_VALUE", 553553.0))
+    hoy = today_chile()
+    tasas = tasas_periodo(db, hoy.year, hoy.month)
 
     calculator = ChileanPayrollCalculator(
         uf_value=uf_value,
         utm_value=utm_value,
-        imm_value=imm_value,
+        imm_value=imm_for_period(db, hoy.year, hoy.month),
         legal_params=legal_params,
+        period_year=hoy.year,
+        period_month=hoy.month,
+        tasas=tasas,
     )
+    try:
+        tasas.tasa_afp(req.afp)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     liquido_deseado = req.liquido_deseado
 

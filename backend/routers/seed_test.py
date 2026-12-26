@@ -314,6 +314,8 @@ def seed_test_payroll_runs(
             utm_value=pv["utm"],
             imm_value=pv["imm"],
             legal_params=legal_params,
+            period_year=year,
+            period_month=month,
         )
 
         period_start = date(year, month, 1)

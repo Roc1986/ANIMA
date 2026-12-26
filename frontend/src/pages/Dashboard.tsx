@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { reportsApi, aiLegalApi, indicatorsApi, CurrentIndicator, formatCLP, MONTHS } from '../api/client'
+import { reportsApi, indicatorsApi, CurrentIndicator, CurrentIndicators, formatCLP, MONTHS } from '../api/client'
 import { IndicatorsStatus } from '../components/IndicatorsStatus'
 import { Link } from 'react-router-dom'
 import { UsersIcon, CurrencyDollarIcon, BuildingOfficeIcon, ChartBarIcon } from '@heroicons/react/24/outline'
@@ -19,11 +19,6 @@ interface Stats {
   } | null
 }
 
-interface LegalParam {
-  key: string
-  value: number
-}
-
 const STATUS_LABELS: Record<string, { label: string; cls: string }> = {
   draft: { label: 'Borrador', cls: 'badge-gray' },
   calculated: { label: 'Calculada', cls: 'badge-blue' },
@@ -36,24 +31,17 @@ const PIE_COLORS = ['#1e3a5f', '#dc2626', '#16a34a', '#9333ea', '#0891b2']
 
 export default function Dashboard() {
   const [stats, setStats] = useState<Stats | null>(null)
-  const [params, setParams] = useState<Record<string, number>>({})
-  const [current, setCurrent] = useState<{ uf: CurrentIndicator; utm: CurrentIndicator } | null>(null)
+  const [current, setCurrent] = useState<CurrentIndicators | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     const timeout = setTimeout(() => setLoading(false), 8000) // safety timeout
     Promise.allSettled([
       reportsApi.dashboardStats(),
-      aiLegalApi.getParameters(),
       indicatorsApi.current(),
-    ]).then(([statsRes, paramsRes, currentRes]) => {
+    ]).then(([statsRes, currentRes]) => {
       if (currentRes.status === 'fulfilled') setCurrent(currentRes.value.data)
       if (statsRes.status === 'fulfilled') setStats(statsRes.value.data)
-      if (paramsRes.status === 'fulfilled') {
-        const map: Record<string, number> = {}
-        ;(paramsRes.value.data as LegalParam[]).forEach(p => { map[p.key] = Number(p.value) })
-        setParams(map)
-      }
     }).finally(() => { clearTimeout(timeout); setLoading(false) })
     return () => clearTimeout(timeout)
   }, [])
@@ -86,17 +74,13 @@ export default function Dashboard() {
     { name: 'Aportes empleador', value: Math.round(aporteEmpleador) },
   ] : []
 
-  // Legal params
-  const imm = params['IMM_VALUE'] ?? params['IMM'] ?? 500000
   const formatIndicator = (i?: CurrentIndicator) => (i?.value != null ? formatCLP(i.value) : '—')
-  const topeAfp = params['TOPE_IMPONIBLE_AFP_UF'] ?? params['TOPE_AFP_UF'] ?? 81.6
-  const topeAfc = params['TOPE_IMPONIBLE_AFC_UF'] ?? params['TOPE_AFC_UF'] ?? 126.6
 
   const indicators = [
-    { label: 'Ingreso Mínimo Mensual (IMM)', value: formatCLP(imm), unit: 'CLP' },
+    { label: 'Ingreso Mínimo Mensual (IMM)', value: current ? formatCLP(current.imm) : '—', unit: 'CLP' },
     { label: 'Valor Unidad de Fomento (UF)', value: formatIndicator(current?.uf), unit: 'CLP' },
-    { label: 'Tope Imponible AFP/Salud', value: topeAfp.toString(), unit: 'UF' },
-    { label: 'Tope Imponible AFC', value: topeAfc.toString(), unit: 'UF' },
+    { label: 'Tope Imponible AFP/Salud', value: current?.tope_afp_uf.toLocaleString('es-CL') ?? '—', unit: 'UF' },
+    { label: 'Tope Imponible AFC', value: current?.tope_afc_uf.toLocaleString('es-CL') ?? '—', unit: 'UF' },
     { label: 'Valor Unidad Tributaria Mensual (UTM)', value: formatIndicator(current?.utm), unit: 'CLP' },
   ]
 
@@ -174,6 +158,7 @@ export default function Dashboard() {
             </tbody>
           </table>
           {current && <div className="mt-3"><IndicatorsStatus {...current} /></div>}
+          {current?.aviso_tasas && <p className="text-xs text-amber-800 bg-amber-50 rounded px-2 py-1 mt-2">{current.aviso_tasas}</p>}
           <p className="text-xs text-gray-400 mt-3">
             Otros valores configurados en <Link to="/legal" className="text-blue-600 hover:underline">IA Legal → Parámetros</Link>
           </p>

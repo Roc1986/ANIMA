@@ -4,9 +4,9 @@ from datetime import date
 from pydantic import BaseModel
 from database import get_db
 from models.imm_value import IMMValue
-from models.legal_params import LegalParameter
 from auth.jwt_handler import get_current_user, require_super_admin
 from models.user import User
+from services.previred_rates import imm_for_period
 
 router = APIRouter()
 
@@ -18,14 +18,8 @@ def list_imm_values(limit: int = 60, db: Session = Depends(get_db), current_user
 
 @router.get("/for-date")
 def get_imm_for_date(query_date: date, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    """Returns the IMM value vigente for a given date (exact or nearest previous)."""
-    row = db.query(IMMValue).filter(IMMValue.date <= query_date).order_by(IMMValue.date.desc()).first()
-    if row:
-        return {"date": str(row.date), "value": float(row.value)}
-    # Fallback: use global param
-    param = db.query(LegalParameter).filter(LegalParameter.key == "imm_value").first()
-    fallback = float(param.value) if param else 553553.0
-    return {"date": str(query_date), "value": fallback}
+    """Returns the IMM value vigente for a given date ."""
+    return {"date": str(query_date), "value": imm_for_period(db, query_date.year, query_date.month)}
 
 
 class IMMValueCreate(BaseModel):
@@ -70,6 +64,7 @@ def seed_imm_values(db: Session = Depends(get_db), current_user: User = Depends(
         ("2023-05-01", 440000.00),   # Ley 21.578 — reajuste mayo 2023
         ("2024-01-01", 500000.00),   # Ley 21.578 art.2 — adelanto "500 en 4" a enero 2024
         ("2025-03-01", 510650.00),   # Reajuste marzo 2025 (DT)
+        ("2026-01-01", 539000.00),   # Previred, remuneraciones enero 2026
         ("2026-05-01", 553553.00),   # Ley 21.830 — vigente 01/05/2026
     ]
     count = 0

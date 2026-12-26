@@ -15,6 +15,7 @@ from models.contract import Contract
 from services.pdf_generator import generate_libro_remuneraciones_pdf
 from services.excel_generator import generate_previred_excel, generate_previred_txt, generate_lre_excel
 from services import dj1887
+from services.previred_rates import tasas_periodo
 
 router = APIRouter()
 
@@ -57,7 +58,8 @@ def previred_excel(
     employees = {e.id: e for e in db.query(Employee).all()}
     company = db.query(Company).filter(Company.id == run.company_id).first() if run.company_id else db.query(Company).first()
 
-    excel_path = generate_previred_excel(run=run, entries=entries, employees=employees, company=company)
+    excel_path = generate_previred_excel(run=run, entries=entries, employees=employees, company=company,
+                                         tasas=tasas_periodo(db, run.period_year, run.period_month))
     return FileResponse(excel_path, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         filename=f"previred_{run.period_year}_{run.period_month:02d}.xlsx")
 
@@ -73,7 +75,8 @@ def previred_txt(
     entries = db.query(PayrollEntry).filter(PayrollEntry.payroll_run_id == run_id).all()
     employees = {e.id: e for e in db.query(Employee).all()}
 
-    txt_path = generate_previred_txt(run=run, entries=entries, employees=employees)
+    txt_path = generate_previred_txt(run=run, entries=entries, employees=employees,
+                                     tasas=tasas_periodo(db, run.period_year, run.period_month))
     return FileResponse(
         txt_path,
         media_type="text/plain",

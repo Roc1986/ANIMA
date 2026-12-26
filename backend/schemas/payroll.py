@@ -8,7 +8,6 @@ from models.payroll import PayrollStatus
 class PayrollRunCreate(BaseModel):
     period_year: int
     period_month: int
-    imm_value: Optional[Decimal] = None
     payment_date: Optional[date] = None
     notes: Optional[str] = None
 
@@ -61,6 +60,9 @@ class PayrollEntryOut(BaseModel):
     adelanto: Decimal
     aporte_cesantia_empleador: Decimal
     aporte_sis: Decimal
+    aporte_expectativa_vida: Optional[Decimal] = None
+    aporte_rentabilidad_protegida: Optional[Decimal] = None
+    aporte_empleador_afp_reforma: Optional[Decimal] = None
     total_costo_empleador: Decimal
     liquido_pagar: Decimal
     dias_trabajados: int
@@ -87,6 +89,8 @@ class PayrollRunDetail(BaseModel):
     total_liquido: Decimal
     total_costo_empresa: Decimal
     total_trabajadores: int
+    aviso_tasas: Optional[str] = None
+    aportes_por_revisar: bool = False
 
     class Config:
         from_attributes = True

@@ -3,10 +3,8 @@ Chilean Payroll Calculator - 2026
 Implements Chilean labor law (Código del Trabajo) for payroll calculations.
 
 Key legal references:
-- AFP rates: Superintendencia de Pensiones
-- Salud: 7% FONASA/ISAPRE, tope 90.0 UF (vigente desde feb 2026, SP)
-- Seguro Cesantía AFC: tope 135.2 UF (vigente desde feb 2026, SP)
-- SIS: Seguro Invalidez y Sobrevivencia 1.62% empleador (tasa vigente 2026, SP)
+- AFP, SIS, Seguro Social, cesantía y topes: tabla mensual de Previred (services/previred_rates.py)
+- Salud: 7% FONASA/ISAPRE
 - IUSC: Impuesto Único de Segunda Categoría (tabla SII mensual en UTM)
 - Gratificación: Art. 50 Código del Trabajo
 - Jornada: 40 horas semanales (Ley 21.561)
@@ -15,68 +13,13 @@ Key legal references:
 - Descuento vivienda: Art. 58 CT, tope 30% remuneración total
 """
 
-import math
+from datetime import date
 from typing import Optional, List
 
+from services.previred_rates import TasasPeriodo, tasas_periodo
 
-# Ley 21.735 Art. 4° transitorio
-# cap_pct = Capitalización Individual (va a cuenta AFP del trabajador)
-# cap_pct escala cada agosto según el Art. 4° transitorio
-_LEY21735_SCHEDULE = [
-    # (start_year, start_month, cap_pct)
-    (2025, 8,  0.001),
-    (2027, 8,  0.0025),
-    (2028, 8,  0.010),
-    (2029, 8,  0.017),
-    (2030, 8,  0.024),
-    (2031, 8,  0.031),
-    (2032, 8,  0.038),
-    (2033, 8,  0.045),
-]
-# CRP: Cotización con Rentabilidad Protegida — 0.9% fijo desde ago 2025 (Campo 95 Previred)
-CRP_RATE = 0.009
+
 TASA_MUTUAL_ISL = 0.0093  # fixed rate (Ley 16.744)
-
-# SIS rates by licitación period (Superintendencia de Pensiones)
-_SIS_SCHEDULE = [
-    # (start_year, start_month, end_year, end_month, rate)
-    (2026, 8, 2026, 10, 0.0178),   # ago-oct 2026: 1.78%
-]
-SIS_RATE_DEFAULT = 0.0162  # 1.62% base
-
-def get_sis_rate(year: int, month: int) -> float:
-    for sy, sm, ey, em, rate in _SIS_SCHEDULE:
-        if (sy, sm) <= (year, month) <= (ey, em):
-            return rate
-    return SIS_RATE_DEFAULT
-
-def get_ley21735_rates(year: int, month: int) -> tuple:
-    """Returns (cap_pct, crp_pct) for the given period. (0, 0) before Aug 2025.
-    cap_pct = Capitalización Individual (escala cada agosto).
-    crp_pct = CRP fijo 0.9% desde ago 2025 (Campo 95 Previred).
-    """
-    cap = 0.0
-    crp = 0.0
-    for start_y, start_m, c in _LEY21735_SCHEDULE:
-        if (year, month) >= (start_y, start_m):
-            cap = c
-        else:
-            break
-    if (year, month) >= (2025, 8):
-        crp = CRP_RATE
-    return cap, crp
-
-
-# AFP rates map (key = AFP enum value)
-AFP_RATES = {
-    "Habitat": 0.1127,
-    "Provida": 0.1144,
-    "Capital": 0.1144,
-    "Cuprum": 0.1144,
-    "Planvital": 0.1116,
-    "Model": 0.1058,
-    "Uno": 0.1049,
-}
 
 # IUSC tabla progresiva mensual en UTM (2026)
 # Formato: (tramo_desde_utm, tramo_hasta_utm, tasa_marginal, cantidad_a_rebajar_utm)
@@ -114,8 +57,10 @@ class ChileanPayrollCalculator:
         utm_value: float,
         imm_value: float,
         legal_params: Optional[dict] = None,
-        period_year: int = 2025,
-        period_month: int = 8,
+        *,
+        period_year: int,
+        period_month: int,
+        tasas: Optional[TasasPeriodo] = None,
     ):
         self.uf_value = uf_value          # UF value in CLP for the month
         self.utm_value = utm_value        # UTM value in CLP for the month
@@ -123,15 +68,13 @@ class ChileanPayrollCalculator:
 
         # Override rates from DB if provided
         lp = legal_params or {}
-        self.tope_afp_uf = lp.get("TOPE_IMPONIBLE_AFP_UF", 90.0)
-        self.tope_salud_uf = lp.get("TOPE_IMPONIBLE_SALUD_UF", 90.0)
+        t = tasas or tasas_periodo(None, period_year, period_month)
+        self.tasas = t
+        self.period_start = date(period_year, period_month, 1)
+        self.tope_afp_uf = self.tope_salud_uf = t.tope_afp_uf
         # AFC (Cesantía) has a DIFFERENT and HIGHER tope than AFP/salud
-        self.tope_afc_uf = lp.get("TOPE_IMPONIBLE_AFC_UF", 135.2)
+        self.tope_afc_uf = t.tope_afc_uf
         self.tasa_salud = lp.get("TASA_SALUD", 7.0) / 100
-        self.cesantia_trabajador = lp.get("CESANTIA_TRABAJADOR", 0.6) / 100
-        self.cesantia_empleador_indefinido = lp.get("CESANTIA_EMPLEADOR_INDEFINIDO", 2.4) / 100
-        self.cesantia_empleador_fijo = lp.get("CESANTIA_EMPLEADOR_PLAZO_FIJO", 3.0) / 100
-        self.sis_empleador = get_sis_rate(period_year, period_month)
         self.gratif_multiplicador = lp.get("GRATIFICACION_TOPE_IMM_MULTIPLICADOR", 4.75)
         self.gratif_porcentaje = lp.get("GRATIFICACION_PORCENTAJE", 25.0) / 100
         self.recargo_habiles = lp.get("RECARGO_HH_EE_HABILES", 50.0) / 100
@@ -142,17 +85,16 @@ class ChileanPayrollCalculator:
         self.tope_imponible_salud_clp = self.tope_salud_uf * self.uf_value
         self.tope_imponible_afc_clp = self.tope_afc_uf * self.uf_value
 
-        # Ley 21.735 rates for this period
-        self.ley21735_cap, self.ley21735_fapp = get_ley21735_rates(period_year, period_month)
-        # ley21735_cap = Capitalización Individual; ley21735_fapp = CRP (0.9% fijo)
-
-    def _get_afp_rate(self, afp_name: str, legal_params: dict = None) -> float:
-        """Get AFP rate from legal params or fallback to hardcoded."""
-        if legal_params:
-            key = f"AFP_{afp_name.upper()}"
-            if key in legal_params:
-                return legal_params[key] / 100
-        return AFP_RATES.get(afp_name, 0.1127)
+    def _cesantia_rates(self, contract_type: str, hire_date) -> tuple[float, float]:
+        """(trabajador, empleador) en %. Con 11 años o más en un indefinido el trabajador ya no cotiza."""
+        t = self.tasas
+        if contract_type in ("plazo_fijo", "obra_faena"):
+            return 0.0, t.cesantia_empleador_plazo_fijo
+        if hire_date:
+            p = self.period_start
+            if (p.year - hire_date.year, p.month, p.day) >= (11, hire_date.month, hire_date.day):
+                return 0.0, t.cesantia_empleador_11_anos
+        return t.cesantia_trabajador, t.cesantia_empleador_indefinido
 
     def _calculate_gratificacion(self, sueldo_base: float) -> float:
         """
@@ -323,7 +265,109 @@ class ChileanPayrollCalculator:
             horas_extra_domingo=horas_extra_domingo,
         )
 
-        # --- Total haberes imponibles ---
+        isapre_amount = float(employee.isapre_monthly_amount or 0)
+        if (getattr(employee, 'isapre_amount_type', 'pesos') or 'pesos') == "uf":
+            isapre_amount *= self.uf_value
+
+        return self.liquidar(
+            sueldo_base_efectivo=sueldo_base_efectivo,
+            gratificacion=gratificacion,
+            oe_habiles=oe_habiles,
+            oe_domingo=oe_domingo,
+            bono_colacion=bono_colacion,
+            bono_movilizacion=bono_movilizacion,
+            bono_otros=bono_otros,
+            asignacion_familiar=asignacion_familiar,
+            afp_name=afp_name,
+            health_system=health_system,
+            isapre_amount=isapre_amount,
+            contract_type=contract_type,
+            hire_date=getattr(employee, 'hire_date', None),
+            pension_alimenticia_tipo=pension_alimenticia_tipo,
+            pension_alimenticia_raw=pension_alimenticia_raw,
+            descuento_voluntario=descuento_voluntario,
+            descuento_vivienda=descuento_vivienda,
+            descuento_ccaf=descuento_ccaf,
+            descuento_otros=descuento_otros,
+            adelanto=adelanto,
+            dias_trabajados=dias_trabajados,
+            dias_licencia=dias_licencia,
+            dias_vacaciones=dias_vacaciones,
+            horas_extra_habiles=horas_extra_habiles,
+            horas_extra_domingo=horas_extra_domingo,
+            previred_movement_code=self._get_previred_movement_code(
+                dias_licencia=dias_licencia,
+                is_first_month=is_first_month,
+                permiso_sin_goce=permiso_sin_goce,
+            ),
+            warnings=warnings,
+        )
+
+    def aportes_empleador(self, imponible: float, contract_type: str, hire_date) -> dict:
+        """Aportes del empleador, cada uno redondeado como se declara en Previred."""
+        t = self.tasas
+        base_afp = min(imponible, self.tope_imponible_afp_clp)
+        base_afc = min(imponible, self.tope_imponible_afc_clp)
+        _, cesantia = self._cesantia_rates(contract_type, hire_date)
+        vida = self._round_clp(base_afp * t.expectativa_vida / 100)
+        rentabilidad = self._round_clp(base_afp * t.rentabilidad_protegida / 100)
+        return {
+            "aporte_cesantia_empleador": self._round_clp(base_afc * cesantia / 100),
+            "aporte_sis": self._round_clp(base_afp * t.sis / 100),
+            "aporte_empleador_afp_reforma": self._round_clp(base_afp * t.capitalizacion_empleador / 100),
+            "aporte_expectativa_vida": vida,
+            "aporte_rentabilidad_protegida": rentabilidad,
+            "aporte_seguro_social": vida + rentabilidad,
+            "aporte_mutual_isl": self._round_clp(imponible * TASA_MUTUAL_ISL),  # no cap for Mutual
+        }
+
+    def tasas_aplicadas(self, contract_type: str, hire_date) -> dict:
+        """Tasas del empleador que quedan guardadas junto a la liquidación."""
+        t = self.tasas
+        return {
+            "origen": f"{t.origen_month:02d}/{t.origen_year}",
+            "cesantia_empleador": self._cesantia_rates(contract_type, hire_date)[1],
+            "sis": t.sis,
+            "expectativa_vida": t.expectativa_vida,
+            "rentabilidad_protegida": t.rentabilidad_protegida,
+            "capitalizacion_empleador": t.capitalizacion_empleador,
+        }
+
+    def liquidar(
+        self,
+        *,
+        sueldo_base_efectivo: float,
+        gratificacion: float,
+        oe_habiles: float,
+        oe_domingo: float,
+        bono_colacion: float,
+        bono_movilizacion: float,
+        bono_otros: float,
+        asignacion_familiar: float,
+        afp_name: str,
+        health_system: str,
+        isapre_amount: float,
+        contract_type: str,
+        hire_date,
+        pension_alimenticia_tipo: str,
+        pension_alimenticia_raw: float,
+        descuento_voluntario: float,
+        descuento_vivienda: float,
+        descuento_ccaf: float,
+        descuento_otros: float,
+        adelanto: float,
+        dias_trabajados: int,
+        dias_licencia: int,
+        dias_vacaciones: int,
+        horas_extra_habiles: float,
+        horas_extra_domingo: float,
+        previred_movement_code: str,
+        warnings: List[str],
+    ) -> dict:
+        """Descuentos, aportes y líquido a partir de haberes ya determinados."""
+        if self.tasas.aviso:
+            warnings.append(self.tasas.aviso)
+
         total_imponible_bruto = (
             sueldo_base_efectivo + gratificacion + oe_habiles + oe_domingo + bono_otros
         )
@@ -334,26 +378,24 @@ class ChileanPayrollCalculator:
         base_afc = min(total_imponible_bruto, self.tope_imponible_afc_clp)
 
         # --- Descuentos previsionales trabajador ---
-        afp_rate = self._get_afp_rate(afp_name)
+        afp_rate = self.tasas.tasa_afp(afp_name) / 100
         descuento_afp = base_afp * afp_rate
 
         # Salud: 7% sobre base con tope, o plan ISAPRE (el mayor)
-        isapre_amount_raw = float(employee.isapre_monthly_amount or 0)
-        isapre_amount_type = getattr(employee, 'isapre_amount_type', 'pesos') or 'pesos'
-        if isapre_amount_type == "uf":
-            isapre_amount = isapre_amount_raw * self.uf_value
-        else:
-            isapre_amount = isapre_amount_raw
         if health_system == "ISAPRE" and isapre_amount > 0:
             descuento_salud = max(base_salud * self.tasa_salud, isapre_amount)
         else:
             descuento_salud = base_salud * self.tasa_salud
 
-        # Cesantía trabajador: 0.6% indefinido/part_time, 0% plazo_fijo/obra_faena (Ley 19.728 Art. 5)
-        if contract_type in ("plazo_fijo", "obra_faena"):
-            descuento_cesantia_trabajador = 0.0
-        else:
-            descuento_cesantia_trabajador = base_afc * self.cesantia_trabajador
+        # Cesantía trabajador: indefinido/part_time hasta 11 años; plazo fijo y obra no cotizan (Ley 19.728)
+        cesantia_trabajador, _ = self._cesantia_rates(contract_type, hire_date)
+        descuento_cesantia_trabajador = base_afc * cesantia_trabajador / 100
+        if cesantia_trabajador == 0 and contract_type not in ("plazo_fijo", "obra_faena"):
+            warnings.append(
+                "SEGURO DE CESANTÍA: el trabajador cumplió 11 años o más. No se le descuenta la cotización "
+                f"y el empleador aporta {self.tasas.cesantia_empleador_11_anos}%. "
+                "Verifique la fecha de ingreso."
+            )
 
         total_descuentos_prev = descuento_afp + descuento_salud + descuento_cesantia_trabajador
 
@@ -369,21 +411,9 @@ class ChileanPayrollCalculator:
         )
 
         # --- Aportes empleador ---
-        if contract_type in ("plazo_fijo", "obra_faena"):
-            # Plazo fijo: solo empleador paga cesantía (3%), con tope AFC
-            aporte_cesantia_empleador = base_afc * self.cesantia_empleador_fijo
-        else:
-            aporte_cesantia_empleador = base_afc * self.cesantia_empleador_indefinido
-
-        aporte_sis = base_afp * self.sis_empleador
-
-        # cap = Capitalización Individual 0.1%→ va a AFP; crp = CRP 0.9% → Campo 95 Previred
-        aporte_empleador_afp_reforma = base_afp * self.ley21735_cap   # Capitalización Individual
-        aporte_seguro_social = base_afp * self.ley21735_fapp           # CRP (Rentabilidad Protegida)
-        aporte_mutual_isl = total_imponible_bruto * TASA_MUTUAL_ISL  # no cap for Mutual
-
-        total_costo_empleador = (total_haberes + aporte_cesantia_empleador + aporte_sis
-                                 + aporte_empleador_afp_reforma + aporte_seguro_social + aporte_mutual_isl)
+        aportes = self.aportes_empleador(total_imponible_bruto, contract_type, hire_date)
+        total_costo_empleador = total_haberes + sum(
+            v for k, v in aportes.items() if k not in ("aporte_expectativa_vida", "aporte_rentabilidad_protegida"))
 
         # --- Pensión alimenticia (Ley 21.484) ---
         pension_alimenticia_clp = 0.0
@@ -451,13 +481,6 @@ class ChileanPayrollCalculator:
                 f"Verifique si aplica acumulación de deuda para el mes siguiente."
             )
 
-        # --- Código de movimiento Previred ---
-        previred_movement_code = self._get_previred_movement_code(
-            dias_licencia=dias_licencia,
-            is_first_month=is_first_month,
-            permiso_sin_goce=permiso_sin_goce,
-        )
-
         breakdown = {
             "sueldo_base_efectivo": self._round_clp(sueldo_base_efectivo),
             "gratificacion_calculada": self._round_clp(gratificacion),
@@ -480,11 +503,7 @@ class ChileanPayrollCalculator:
             "utm_value": self.utm_value,
             "imm_value": self.imm_value,
             "previred_movement_code": previred_movement_code,
-            "aporte_empleador_afp_reforma": self._round_clp(aporte_empleador_afp_reforma),
-            "aporte_seguro_social": self._round_clp(aporte_seguro_social),
-            "aporte_mutual_isl": self._round_clp(aporte_mutual_isl),
-            "ley21735_cap_pct": self.ley21735_cap * 100,
-            "ley21735_fapp_pct": self.ley21735_fapp * 100,
+            "tasas": self.tasas_aplicadas(contract_type, hire_date),
             "warnings": warnings,
         }
 
@@ -513,11 +532,7 @@ class ChileanPayrollCalculator:
             "descuento_ccaf": self._round_clp(descuento_ccaf),
             "descuento_otros": self._round_clp(descuento_otros),
             "adelanto": self._round_clp(adelanto),
-            "aporte_cesantia_empleador": self._round_clp(aporte_cesantia_empleador),
-            "aporte_sis": self._round_clp(aporte_sis),
-            "aporte_empleador_afp_reforma": self._round_clp(aporte_empleador_afp_reforma),
-            "aporte_seguro_social": self._round_clp(aporte_seguro_social),
-            "aporte_mutual_isl": self._round_clp(aporte_mutual_isl),
+            **aportes,
             "total_costo_empleador": self._round_clp(total_costo_empleador),
             "liquido_pagar": self._round_clp(liquido_pagar),
             "dias_trabajados": dias_trabajados,

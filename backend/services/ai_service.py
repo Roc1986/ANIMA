@@ -29,14 +29,14 @@ Los parámetros que maneja el sistema son:
 - IMM: Ingreso Mínimo Mensual en CLP
 - UF: Unidad de Fomento en CLP
 - UTM: Unidad Tributaria Mensual en CLP
-- TOPE_IMPONIBLE_AFP_UF: Tope imponible AFP en UF (actualmente 81.6 UF)
-- TOPE_IMPONIBLE_SALUD_UF: Tope imponible salud en UF (actualmente 81.6 UF)
+- TOPE_IMPONIBLE_AFP_UF: Tope imponible AFP en UF
+- TOPE_IMPONIBLE_SALUD_UF: Tope imponible salud en UF
 - AFP_HABITAT, AFP_PROVIDA, AFP_CAPITAL, AFP_CUPRUM, AFP_PLANVITAL, AFP_MODEL, AFP_UNO: Tasas AFP en %
 - TASA_SALUD: Tasa cotización salud (actualmente 7%)
 - CESANTIA_TRABAJADOR: Tasa cesantía trabajador (0.6%)
 - CESANTIA_EMPLEADOR_INDEFINIDO: Tasa cesantía empleador contrato indefinido (2.4%)
 - CESANTIA_EMPLEADOR_PLAZO_FIJO: Tasa cesantía empleador contrato plazo fijo (3.0%)
-- SIS_EMPLEADOR: Tasa SIS empleador (1.62%)
+- SIS_EMPLEADOR: Tasa SIS empleador (cambia por mes, según Previred)
 - GRATIFICACION_TOPE_IMM_MULTIPLICADOR: Multiplicador IMM para tope gratificación (4.75)
 - GRATIFICACION_PORCENTAJE: Porcentaje gratificación legal mensual (25%)
 - JORNADA_ORDINARIA_SEMANAL: Horas semanales (actualmente 40, reducción a 37 en 2026)

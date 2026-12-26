@@ -373,6 +373,10 @@ def update_global_param(
     _: User = Depends(require_super_admin),
 ):
     """Update a global legal parameter."""
+    from routers.ai_legal import PARAMETRO_PREVIRED
+    from services.previred_rates import es_parametro_previred
+    if es_parametro_previred(key):
+        raise HTTPException(status_code=400, detail=PARAMETRO_PREVIRED)
     param = db.query(LegalParameter).filter(
         LegalParameter.key == key,
         LegalParameter.company_id == None,

@@ -13,6 +13,7 @@ from models.user import User
 from models.uf_value import UFValue  # noqa - ensure uf_values table is created
 from models.imm_value import IMMValue  # noqa - ensure imm_values table is created
 from models.indicator_sync import IndicatorSync  # noqa - ensure indicator_syncs table is created
+from models.previred_rate import PreviredRate  # noqa - ensure previred_rates table is created
 from models.utm_value import UTMValue  # noqa - ensure utm_values table is created
 
 from routers import (
@@ -22,6 +23,7 @@ from routers import (
 from routers.uf_values import router as uf_values_router
 from routers.imm_values import router as imm_values_router
 from routers.utm_values import router as utm_values_router
+from routers.previred_rates import router as previred_rates_router
 from routers.indicators import router as indicators_router
 from routers.calendar import router as calendar_router
 from routers.seed_test import router as seed_test_router
@@ -31,6 +33,18 @@ from services.email_service import send_deadline_reminder
 logger = logging.getLogger(__name__)
 
 scheduler = AsyncIOScheduler(timezone="America/Santiago")
+
+
+def _sync_legal_params():
+    from database import SessionLocal
+    from services.previred_rates import sync_legal_params
+    db = SessionLocal()
+    try:
+        sync_legal_params(db)
+    except Exception as e:
+        logger.error("Legal parameters sync failed: %s", e)
+    finally:
+        db.close()
 
 
 def _send_deadline_reminders():
@@ -103,6 +117,8 @@ def run_column_migrations(eng):
         "ALTER TABLE employees ADD COLUMN IF NOT EXISTS isapre_amount_type VARCHAR(10) DEFAULT 'pesos'",
         "ALTER TABLE companies ADD COLUMN IF NOT EXISTS legal_rep_name VARCHAR(150)",
         "ALTER TABLE companies ADD COLUMN IF NOT EXISTS legal_rep_rut VARCHAR(20)",
+        "ALTER TABLE payroll_entries ADD COLUMN IF NOT EXISTS aporte_expectativa_vida NUMERIC(12,2)",
+        "ALTER TABLE payroll_entries ADD COLUMN IF NOT EXISTS aporte_rentabilidad_protegida NUMERIC(12,2)",
     ]
     with eng.connect() as conn:
         for sql in migrations:
@@ -125,73 +141,12 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(sync_all, id="sync_indicators_startup")
     scheduler.add_job(sync_all, "cron", hour="9,13,19", minute=5, id="sync_indicators",
                       misfire_grace_time=3600, coalesce=True)
+    # Displayed legal parameters follow the Previred rates of the current month
+    _sync_legal_params()
+    scheduler.add_job(_sync_legal_params, "cron", hour=0, minute=10, id="sync_legal_params")
     # Schedule deadline reminders: daily at 08:00
     scheduler.add_job(_send_deadline_reminders, "cron", hour=8, minute=0, id="deadline_reminders")
     scheduler.start()
-
-    # Migrate IMM to $553.553 (Ley N°21.830, vigente desde 01/05/2026)
-    try:
-        from database import SessionLocal
-        from models.legal_params import LegalParameter
-        _db = SessionLocal()
-        _imm_outdated = _db.query(LegalParameter).filter(
-            LegalParameter.key == "imm_value",
-            LegalParameter.value < 553553,
-            LegalParameter.company_id == None,
-        ).all()
-        for _p in _imm_outdated:
-            _p.value = 553553
-            _p.source = "DT-Ley21830"
-        if _imm_outdated:
-            _db.commit()
-            logger.info(f"Migrated imm_value to 553553 in {len(_imm_outdated)} record(s)")
-        _db.close()
-    except Exception as e:
-        logger.warning(f"IMM migration failed (non-fatal): {e}")
-
-    # Migrate topes imponibles AFP/Salud 81.6→90.0 UF y AFC 128.4→135.2 UF (vigente feb 2026, SP)
-    try:
-        from database import SessionLocal
-        from models.legal_params import LegalParameter
-        _db = SessionLocal()
-        _tope_updates = [
-            ("TOPE_IMPONIBLE_AFP_UF", 81.6, 90.0),
-            ("TOPE_IMPONIBLE_SALUD_UF", 81.6, 90.0),
-            ("TOPE_IMPONIBLE_AFC_UF", 128.4, 135.2),
-        ]
-        for key, old_val, new_val in _tope_updates:
-            _rows = _db.query(LegalParameter).filter(
-                LegalParameter.key == key,
-                LegalParameter.value < new_val,
-            ).all()
-            for _p in _rows:
-                _p.value = new_val
-                _p.source = "SP-2026"
-            if _rows:
-                _db.commit()
-                logger.info(f"Migrated {key} {old_val}→{new_val}")
-        _db.close()
-    except Exception as e:
-        logger.warning(f"Topes migration failed (non-fatal): {e}")
-
-    # Migrate SIS rate from 1.49% to 1.62% if outdated
-    try:
-        from database import SessionLocal
-        from models.legal_params import LegalParameter
-        _db = SessionLocal()
-        _sis = _db.query(LegalParameter).filter(
-            LegalParameter.key == "SIS_EMPLEADOR",
-            LegalParameter.value < 1.62,
-        ).all()
-        for _p in _sis:
-            _p.value = 1.62
-            _p.source = "SP"
-        if _sis:
-            _db.commit()
-            logger.info(f"Migrated SIS_EMPLEADOR 1.49→1.62 in {len(_sis)} record(s)")
-        _db.close()
-    except Exception as e:
-        logger.warning(f"SIS migration failed (non-fatal): {e}")
 
     # Migrate accounting accounts: split Cesantía into trabajador/empleador, add 2-01-007 SIS
     try:
@@ -255,6 +210,7 @@ app.include_router(accounting.router, prefix="/api/accounting", tags=["Contabili
 app.include_router(uf_values_router, prefix="/api/uf-values", tags=["uf-values"])
 app.include_router(imm_values_router, prefix="/api/imm-values", tags=["imm-values"])
 app.include_router(utm_values_router, prefix="/api/utm-values", tags=["utm-values"])
+app.include_router(previred_rates_router, prefix="/api/previred-rates", tags=["Tasas Previred"])
 app.include_router(indicators_router, prefix="/api/indicators", tags=["indicadores"])
 app.include_router(calendar_router, prefix="/api/calendar", tags=["Calendario"])
 app.include_router(seed_test_router, prefix="/api/seed", tags=["Seed Test Data"])
