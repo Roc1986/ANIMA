@@ -7,8 +7,8 @@ Fuentes:
 - Factores: sii.cl/valores_y_fechas/correccion_monetaria/correccion2026.htm
 
 La DJ y el certificado usan los mismos montos por trabajador, porque el SII exige que
-coincidan exactamente. Los archivos se generan en memoria: contienen RUT y rentas, y
-/app/uploads se sirve de forma estática.
+coincidan exactamente. Los archivos se generan en memoria para no dejar copias con RUT y
+rentas en /app/uploads.
 """
 
 import io

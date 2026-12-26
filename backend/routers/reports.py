@@ -8,6 +8,7 @@ from database import get_db
 from models.payroll import PayrollRun, PayrollEntry
 from models.employee import Employee
 from auth.jwt_handler import get_current_user, require_admin
+from dependencies import filter_by_company
 from models.user import User
 from models.company import Company
 from models.contract import Contract
@@ -18,15 +19,22 @@ from services import dj1887
 router = APIRouter()
 
 
+def _nomina_autorizada(run_id: int, db: Session, user: User) -> PayrollRun:
+    """404 también si la nómina es de otra empresa, para no revelar que existe."""
+    q = filter_by_company(db.query(PayrollRun).filter(PayrollRun.id == run_id), PayrollRun, user)
+    run = q.first()
+    if not run:
+        raise HTTPException(status_code=404, detail="Nómina no encontrada")
+    return run
+
+
 @router.get("/libro-remuneraciones/{run_id}/pdf")
 def libro_remuneraciones_pdf(
     run_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    run = db.query(PayrollRun).filter(PayrollRun.id == run_id).first()
-    if not run:
-        raise HTTPException(status_code=404, detail="Nómina no encontrada")
+    run = _nomina_autorizada(run_id, db, current_user)
 
     entries = db.query(PayrollEntry).filter(PayrollEntry.payroll_run_id == run_id).all()
     employees = {e.id: e for e in db.query(Employee).all()}
@@ -43,9 +51,7 @@ def previred_excel(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    run = db.query(PayrollRun).filter(PayrollRun.id == run_id).first()
-    if not run:
-        raise HTTPException(status_code=404, detail="Nómina no encontrada")
+    run = _nomina_autorizada(run_id, db, current_user)
 
     entries = db.query(PayrollEntry).filter(PayrollEntry.payroll_run_id == run_id).all()
     employees = {e.id: e for e in db.query(Employee).all()}
@@ -62,9 +68,7 @@ def previred_txt(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    run = db.query(PayrollRun).filter(PayrollRun.id == run_id).first()
-    if not run:
-        raise HTTPException(status_code=404, detail="Nómina no encontrada")
+    run = _nomina_autorizada(run_id, db, current_user)
 
     entries = db.query(PayrollEntry).filter(PayrollEntry.payroll_run_id == run_id).all()
     employees = {e.id: e for e in db.query(Employee).all()}
