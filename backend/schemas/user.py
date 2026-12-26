@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from typing import Optional
 from datetime import datetime
 from models.user import UserRole
@@ -9,6 +9,12 @@ class UserCreate(BaseModel):
     password: str
     full_name: str
     role: UserRole = UserRole.viewer
+    company_id: Optional[int] = None  # only honoured for super_admin
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=10)
 
 
 class UserLogin(BaseModel):

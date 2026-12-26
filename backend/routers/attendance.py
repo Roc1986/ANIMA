@@ -9,6 +9,7 @@ from models.employee import Employee
 from schemas.attendance import AttendanceCreate, AttendanceUpdate, AttendanceOut, AttendanceBulkCreate, AttendanceBulkPeriod
 from auth.jwt_handler import get_current_user, require_admin
 from models.user import User
+from dependencies import filter_by_employee_company, get_employee_or_404
 
 router = APIRouter()
 
@@ -24,12 +25,9 @@ def list_attendance(
     current_user: User = Depends(get_current_user),
 ):
     q = db.query(Attendance)
+    q = filter_by_employee_company(q, Attendance, current_user)
     if employee_id:
         q = q.filter(Attendance.employee_id == employee_id)
-    elif current_user.role != "super_admin" and current_user.company_id:
-        q = q.join(Employee, Attendance.employee_id == Employee.id).filter(
-            Employee.company_id == current_user.company_id
-        )
     if date_from:
         q = q.filter(Attendance.date >= date_from)
     if date_to:
@@ -43,6 +41,7 @@ def create_attendance(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
+    get_employee_or_404(db, data.employee_id, current_user)
     record = Attendance(**data.model_dump())
     db.add(record)
     db.commit()
@@ -56,6 +55,8 @@ def create_bulk_attendance(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
+    for employee_id in {r.employee_id for r in data.records}:
+        get_employee_or_404(db, employee_id, current_user)
     records = [Attendance(**r.model_dump()) for r in data.records]
     db.add_all(records)
     db.commit()
@@ -69,6 +70,7 @@ def create_bulk_period_attendance(
     current_user: User = Depends(require_admin),
 ):
     """Create regular attendance records for all working days in a date range, skipping existing ones."""
+    get_employee_or_404(db, data.employee_id, current_user)
     # Collect dates to fill
     existing = {
         r.date for r in db.query(Attendance).filter(
@@ -105,7 +107,9 @@ def update_attendance(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    record = db.query(Attendance).filter(Attendance.id == record_id).first()
+    record = filter_by_employee_company(
+        db.query(Attendance).filter(Attendance.id == record_id), Attendance, current_user
+    ).first()
     if not record:
         raise HTTPException(status_code=404, detail="Registro no encontrado")
     for field, value in data.model_dump(exclude_unset=True).items():
@@ -121,7 +125,9 @@ def delete_attendance(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    record = db.query(Attendance).filter(Attendance.id == record_id).first()
+    record = filter_by_employee_company(
+        db.query(Attendance).filter(Attendance.id == record_id), Attendance, current_user
+    ).first()
     if not record:
         raise HTTPException(status_code=404, detail="Registro no encontrado")
     db.delete(record)
@@ -139,6 +145,7 @@ def attendance_summary(
 ):
     from datetime import date as date_type
     import calendar
+    get_employee_or_404(db, employee_id, current_user)
     start = date_type(year, month, 1)
     end = date_type(year, month, calendar.monthrange(year, month)[1])
 

@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from fastapi.responses import FileResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from typing import List, Optional
 import os
@@ -11,8 +12,22 @@ from models.document import Document, DocumentType
 from models.employee import Employee
 from auth.jwt_handler import get_current_user, require_admin
 from models.user import User
+from dependencies import get_employee_or_404
 
 router = APIRouter()
+
+
+def _visible_documents(db: Session, current_user: User):
+    """Documents of the user's company; those without employee belong to the uploader's company."""
+    q = db.query(Document)
+    if current_user.role == "super_admin":
+        return q
+    company_id = current_user.company_id
+    return q.filter(
+        Document.employee_id.in_(select(Employee.id).where(Employee.company_id == company_id))
+        | (Document.employee_id.is_(None)
+           & Document.generated_by.in_(select(User.id).where(User.company_id == company_id)))
+    )
 
 UPLOAD_DIR = "/app/uploads"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -25,13 +40,9 @@ def list_documents(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    q = db.query(Document)
+    q = _visible_documents(db, current_user)
     if employee_id:
         q = q.filter(Document.employee_id == employee_id)
-    elif current_user.role != "super_admin" and current_user.company_id:
-        q = q.join(Employee, Document.employee_id == Employee.id, isouter=True).filter(
-            (Employee.company_id == current_user.company_id) | (Document.employee_id == None)
-        )
     if document_type:
         q = q.filter(Document.document_type == document_type)
     return q.order_by(Document.created_at.desc()).all()
@@ -48,6 +59,8 @@ def upload_document(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
+    if employee_id is not None:
+        get_employee_or_404(db, employee_id, current_user)
     ext = os.path.splitext(file.filename)[1]
     filename = f"{uuid.uuid4()}{ext}"
     file_path = os.path.join(UPLOAD_DIR, filename)
@@ -75,7 +88,7 @@ def download_document(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    doc = db.query(Document).filter(Document.id == doc_id).first()
+    doc = _visible_documents(db, current_user).filter(Document.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Documento no encontrado")
     if not doc.file_path or not os.path.exists(doc.file_path):
@@ -89,7 +102,7 @@ def delete_document(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    doc = db.query(Document).filter(Document.id == doc_id).first()
+    doc = _visible_documents(db, current_user).filter(Document.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Documento no encontrado")
     if doc.file_path and os.path.exists(doc.file_path):

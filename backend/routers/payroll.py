@@ -301,7 +301,9 @@ def add_or_update_entry(
     if not run:
         raise HTTPException(status_code=404, detail="Nómina no encontrada")
 
-    emp = db.query(Employee).filter(Employee.id == req.employee_id).first()
+    emp = db.query(Employee).filter(
+        Employee.id == req.employee_id, Employee.company_id == run.company_id
+    ).first()
     if not emp:
         raise HTTPException(status_code=404, detail="Empleado no encontrado")
 
@@ -556,14 +558,16 @@ def get_liquidacion_pdf(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    q = db.query(PayrollRun).filter(PayrollRun.id == run_id)
+    run = filter_by_company(q, PayrollRun, current_user).first()
+    if not run:
+        raise HTTPException(status_code=404, detail="Nómina no encontrada")
     entry = db.query(PayrollEntry).filter(
         PayrollEntry.id == entry_id,
         PayrollEntry.payroll_run_id == run_id,
     ).first()
     if not entry:
         raise HTTPException(status_code=404, detail="Entrada no encontrada")
-
-    run = db.query(PayrollRun).filter(PayrollRun.id == run_id).first()
     emp = db.query(Employee).filter(Employee.id == entry.employee_id).first()
     company = db.query(Company).filter(Company.id == run.company_id).first() if run else None
 

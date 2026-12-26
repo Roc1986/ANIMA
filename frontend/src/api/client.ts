@@ -35,7 +35,8 @@ export const authApi = {
     api.post('/api/auth/login', { email, password }),
   me: () => api.get('/api/auth/me'),
   seedAdmin: () => api.post('/api/auth/seed-admin'),
-  seedSuperAdmin: () => api.post('/api/auth/seed-superadmin'),
+  changePassword: (current_password: string, new_password: string) =>
+    api.post('/api/auth/change-password', { current_password, new_password }),
   listUsers: () => api.get('/api/auth/users'),
 }
 

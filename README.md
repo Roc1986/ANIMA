@@ -35,7 +35,8 @@ Sistema integral de gestión de recursos humanos y nóminas para empresas chilen
 ```bash
 # 1. Copiar variables de entorno
 cp .env.example .env
-# Editar .env con tu ANTHROPIC_API_KEY y datos de empresa
+# Editar .env con tu ANTHROPIC_API_KEY, datos de empresa y una SECRET_KEY propia:
+#   python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 
 # 2. Iniciar todos los servicios
 docker-compose up -d
@@ -50,7 +51,7 @@ curl -X POST http://localhost:8000/api/auth/seed-admin
 ### Acceso
 - Frontend: http://localhost:3000
 - API Docs: http://localhost:8000/docs
-- Usuario admin por defecto: `admin@animahr.cl` / `Admin1234!`
+- Usuario admin inicial: `admin@animahr.cl`, con la contraseña que entrega el paso 3 (se muestra una sola vez)
 
 ### Desarrollo Local
 

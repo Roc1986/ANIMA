@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 import os
@@ -6,8 +6,10 @@ import logging
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
+from auth.jwt_handler import require_super_admin
 from database import engine, Base
 from models import *  # noqa - ensures all models are registered
+from models.user import User
 from models.uf_value import UFValue  # noqa - ensure uf_values table is created
 from models.imm_value import IMMValue  # noqa - ensure imm_values table is created
 from models.utm_value import UTMValue  # noqa - ensure utm_values table is created
@@ -275,7 +277,7 @@ def health():
 
 
 @app.post("/api/super/sync-indicators", tags=["Super Administración"])
-async def manual_sync_indicators():
+async def manual_sync_indicators(_: User = Depends(require_super_admin)):
     """Fuerza sincronización inmediata de UF y UTM desde mindicador.cl."""
     await sync_all()
     return {"message": "UF y UTM sincronizados correctamente"}

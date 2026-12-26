@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
+import { ChangePasswordModal } from './ChangePasswordModal'
 import {
   HomeIcon,
   UsersIcon,
@@ -19,6 +20,7 @@ import {
   CalculatorIcon,
   ChevronDownIcon,
   CalendarDaysIcon,
+  KeyIcon,
 } from '@heroicons/react/24/outline'
 
 interface NavItem {
@@ -133,6 +135,8 @@ export function Sidebar() {
   const navigate = useNavigate()
   const location = useLocation()
 
+  const [showPasswordModal, setShowPasswordModal] = useState(false)
+
   const handleLogout = () => {
     logout()
     navigate('/')
@@ -212,6 +216,13 @@ export function Sidebar() {
           </div>
         </div>
         <button
+          onClick={() => setShowPasswordModal(true)}
+          className="flex items-center gap-2 w-full px-3 py-2 text-blue-200 hover:text-white hover:bg-blue-800 rounded-lg text-sm transition-colors"
+        >
+          <KeyIcon className="w-4 h-4" />
+          Cambiar contraseña
+        </button>
+        <button
           onClick={handleLogout}
           className="flex items-center gap-2 w-full px-3 py-2 text-blue-200 hover:text-white hover:bg-blue-800 rounded-lg text-sm transition-colors"
         >
@@ -219,6 +230,7 @@ export function Sidebar() {
           Cerrar sesión
         </button>
       </div>
+      {showPasswordModal && <ChangePasswordModal onClose={() => setShowPasswordModal(false)} />}
     </aside>
   )
 }

@@ -186,7 +186,8 @@ def lre_excel(
 ):
     """Download LRE Excel for the given year (all approved/paid runs)."""
     company_id = current_user.company_id
-    runs_q = db.query(PayrollRun).filter(PayrollRun.period_year == year)
+    runs_q = filter_by_company(
+        db.query(PayrollRun).filter(PayrollRun.period_year == year), PayrollRun, current_user)
     if company_id:
         runs_q = runs_q.filter(PayrollRun.company_id == company_id)
     runs = runs_q.all()
@@ -222,9 +223,8 @@ def dashboard_stats(
     from models.employee import Employee as Emp
     emp_q = db.query(Emp)
     run_q = db.query(PayrollRun)
-    if current_user.role != "super_admin" and current_user.company_id:
-        emp_q = emp_q.filter(Emp.company_id == current_user.company_id)
-        run_q = run_q.filter(PayrollRun.company_id == current_user.company_id)
+    emp_q = filter_by_company(emp_q, Emp, current_user)
+    run_q = filter_by_company(run_q, PayrollRun, current_user)
     total_employees = emp_q.filter(Emp.is_active == True).count()
     total_all = emp_q.count()
 

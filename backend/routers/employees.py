@@ -49,7 +49,10 @@ def create_employee(
 ):
     if not current_user.company_id and current_user.role != "super_admin":
         raise HTTPException(status_code=400, detail="Usuario sin empresa asignada")
-    company_id = data.company_id if hasattr(data, 'company_id') and data.company_id else current_user.company_id
+    # Only super_admin may choose the company; everyone else creates in their own.
+    company_id = current_user.company_id
+    if current_user.role == "super_admin" and data.company_id:
+        company_id = data.company_id
     if not company_id:
         raise HTTPException(status_code=400, detail="Se requiere company_id")
 

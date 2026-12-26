@@ -16,6 +16,7 @@ export default function Login() {
   const navigate = useNavigate()
   const [loading, setLoading] = useState(false)
   const [seeding, setSeeding] = useState(false)
+  const [newAdmin, setNewAdmin] = useState<{ email: string; password: string } | null>(null)
   const [showPassword, setShowPassword] = useState(false)
   const { register, handleSubmit, formState: { errors } } = useForm<LoginForm>()
 
@@ -35,8 +36,8 @@ export default function Login() {
   const handleSeedAdmin = async () => {
     setSeeding(true)
     try {
-      await authApi.seedAdmin()
-      toast.success('Admin creado: admin@animahr.cl / Admin1234!')
+      const res = await authApi.seedAdmin()
+      setNewAdmin(res.data)
     } catch (err: unknown) {
       const error = err as { response?: { data?: { detail?: string } } }
       toast.error(error.response?.data?.detail || 'Error al crear admin')
@@ -116,8 +117,15 @@ export default function Login() {
               disabled={seeding}
               className="btn-secondary w-full justify-center text-xs"
             >
-              {seeding ? 'Creando...' : 'Crear Admin por Defecto'}
+              {seeding ? 'Creando...' : 'Crear Administrador Inicial'}
             </button>
+            {newAdmin && (
+              <div className="mt-3 p-3 rounded bg-yellow-50 text-yellow-900 text-xs break-all">
+                <p className="font-semibold mb-1">Guarde esta contraseña: no se volverá a mostrar.</p>
+                <p>{newAdmin.email}</p>
+                <p className="font-mono">{newAdmin.password}</p>
+              </div>
+            )}
           </div>
         </div>
 

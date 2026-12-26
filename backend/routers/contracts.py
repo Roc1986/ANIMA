@@ -15,6 +15,7 @@ from models.contract import Contract, ContractType, WorkSchedule
 from models.employee import Employee
 from models.company import Company
 from models.user import User
+from dependencies import filter_by_employee_company, get_employee_or_404
 from models.document import Document, DocumentType
 from auth.jwt_handler import get_current_user, require_admin
 from services.pdf_generator import generate_contract_pdf
@@ -116,12 +117,9 @@ def list_contracts(
 ):
     """List all contracts with optional filters."""
     q = db.query(Contract)
+    q = filter_by_employee_company(q, Contract, current_user)
     if employee_id:
         q = q.filter(Contract.employee_id == employee_id)
-    elif current_user.role != "super_admin" and current_user.company_id:
-        q = q.join(Employee, Contract.employee_id == Employee.id).filter(
-            Employee.company_id == current_user.company_id
-        )
     if is_active is not None:
         q = q.filter(Contract.is_active == is_active)
     if contract_type:
@@ -151,10 +149,7 @@ def list_expiring_contracts(
         Contract.end_date >= today,
         Contract.end_date <= cutoff,
     )
-    if current_user.role != "super_admin" and current_user.company_id:
-        q = q.join(Employee, Contract.employee_id == Employee.id).filter(
-            Employee.company_id == current_user.company_id
-        )
+    q = filter_by_employee_company(q, Contract, current_user)
     contracts = q.order_by(Contract.end_date.asc()).all()
     result = []
     for c in contracts:
@@ -170,7 +165,9 @@ def get_contract(
     current_user: User = Depends(get_current_user),
 ):
     """Get a single contract."""
-    contract = db.query(Contract).filter(Contract.id == contract_id).first()
+    contract = filter_by_employee_company(
+        db.query(Contract).filter(Contract.id == contract_id), Contract, current_user
+    ).first()
     if not contract:
         raise HTTPException(status_code=404, detail="Contrato no encontrado")
     emp = db.query(Employee).filter(Employee.id == contract.employee_id).first()
@@ -184,9 +181,7 @@ def create_contract(
     current_user: User = Depends(require_admin),
 ):
     """Create a new employment contract record."""
-    emp = db.query(Employee).filter(Employee.id == data.employee_id).first()
-    if not emp:
-        raise HTTPException(status_code=404, detail="Empleado no encontrado")
+    emp = get_employee_or_404(db, data.employee_id, current_user)
 
     # Validate plazo fijo has end date
     ct = str(data.contract_type.value if hasattr(data.contract_type, 'value') else data.contract_type)
@@ -232,7 +227,9 @@ def update_contract(
     current_user: User = Depends(require_admin),
 ):
     """Update an existing contract."""
-    contract = db.query(Contract).filter(Contract.id == contract_id).first()
+    contract = filter_by_employee_company(
+        db.query(Contract).filter(Contract.id == contract_id), Contract, current_user
+    ).first()
     if not contract:
         raise HTTPException(status_code=404, detail="Contrato no encontrado")
     for field, value in data.model_dump(exclude_unset=True).items():
@@ -250,7 +247,9 @@ def delete_contract(
     current_user: User = Depends(require_admin),
 ):
     """Deactivate (soft-delete) a contract."""
-    contract = db.query(Contract).filter(Contract.id == contract_id).first()
+    contract = filter_by_employee_company(
+        db.query(Contract).filter(Contract.id == contract_id), Contract, current_user
+    ).first()
     if not contract:
         raise HTTPException(status_code=404, detail="Contrato no encontrado")
     contract.is_active = False
@@ -265,13 +264,15 @@ def download_contract_pdf(
     current_user: User = Depends(get_current_user),
 ):
     """Generate and download a full legal PDF contract (Art. 10 CT)."""
-    contract = db.query(Contract).filter(Contract.id == contract_id).first()
+    contract = filter_by_employee_company(
+        db.query(Contract).filter(Contract.id == contract_id), Contract, current_user
+    ).first()
     if not contract:
         raise HTTPException(status_code=404, detail="Contrato no encontrado")
     emp = db.query(Employee).filter(Employee.id == contract.employee_id).first()
     if not emp:
         raise HTTPException(status_code=404, detail="Empleado no encontrado")
-    company = db.query(Company).first()
+    company = db.query(Company).filter(Company.id == emp.company_id).first()
     filepath = generate_contract_pdf(contract, emp, company)
 
     # Auto-save to employee dossier (only once per contract)

@@ -18,6 +18,7 @@ from models.vacation import VacationBalance, VacationRequest, VacationRequestSta
 from models.employee import Employee
 from models.company import Company
 from models.user import User
+from dependencies import filter_by_company, filter_by_employee_company, get_employee_or_404
 from auth.jwt_handler import get_current_user, require_admin
 from services.pdf_generator import generate_vacation_certificate_pdf
 
@@ -131,8 +132,7 @@ def list_vacations_summary(
 ):
     """List all active employees with their vacation balance summary."""
     emp_q = db.query(Employee).filter(Employee.is_active == True)
-    if current_user.role != "super_admin" and current_user.company_id:
-        emp_q = emp_q.filter(Employee.company_id == current_user.company_id)
+    emp_q = filter_by_company(emp_q, Employee, current_user)
     employees = emp_q.all()
     result = []
     for emp in employees:
@@ -165,7 +165,7 @@ def list_requests(
     current_user: User = Depends(get_current_user),
 ):
     """List vacation requests with optional filters."""
-    q = db.query(VacationRequest)
+    q = filter_by_employee_company(db.query(VacationRequest), VacationRequest, current_user)
     if status:
         q = q.filter(VacationRequest.status == status)
     if employee_id:
@@ -199,9 +199,7 @@ def get_employee_balance(
     current_user: User = Depends(get_current_user),
 ):
     """Calculate current vacation balance for one employee."""
-    emp = db.query(Employee).filter(Employee.id == employee_id).first()
-    if not emp:
-        raise HTTPException(status_code=404, detail="Empleado no encontrado")
+    emp = get_employee_or_404(db, employee_id, current_user)
     calc = calculate_vacation_balance(emp)
     balance = db.query(VacationBalance).filter(VacationBalance.employee_id == employee_id).first()
     days_taken = balance.days_taken if balance else 0.0
@@ -223,9 +221,7 @@ def get_employee_vacations(
     current_user: User = Depends(get_current_user),
 ):
     """Get vacation detail including request history for one employee."""
-    emp = db.query(Employee).filter(Employee.id == employee_id).first()
-    if not emp:
-        raise HTTPException(status_code=404, detail="Empleado no encontrado")
+    emp = get_employee_or_404(db, employee_id, current_user)
     calc = calculate_vacation_balance(emp)
     balance = db.query(VacationBalance).filter(VacationBalance.employee_id == employee_id).first()
     days_taken = balance.days_taken if balance else 0.0
@@ -266,9 +262,7 @@ def create_vacation_request(
     current_user: User = Depends(get_current_user),
 ):
     """Create a new vacation request."""
-    emp = db.query(Employee).filter(Employee.id == data.employee_id).first()
-    if not emp:
-        raise HTTPException(status_code=404, detail="Empleado no encontrado")
+    emp = get_employee_or_404(db, data.employee_id, current_user)
 
     if data.end_date < data.start_date:
         raise HTTPException(status_code=400, detail="La fecha de término debe ser posterior a la fecha de inicio")
@@ -323,7 +317,9 @@ def approve_vacation_request(
     current_user: User = Depends(require_admin),
 ):
     """Approve a vacation request and update the balance."""
-    req = db.query(VacationRequest).filter(VacationRequest.id == request_id).first()
+    req = filter_by_employee_company(
+        db.query(VacationRequest).filter(VacationRequest.id == request_id), VacationRequest, current_user
+    ).first()
     if not req:
         raise HTTPException(status_code=404, detail="Solicitud no encontrada")
     if str(req.status.value if hasattr(req.status, 'value') else req.status) != "pending":
@@ -363,7 +359,9 @@ def reject_vacation_request(
     current_user: User = Depends(require_admin),
 ):
     """Reject a vacation request with required notes."""
-    req = db.query(VacationRequest).filter(VacationRequest.id == request_id).first()
+    req = filter_by_employee_company(
+        db.query(VacationRequest).filter(VacationRequest.id == request_id), VacationRequest, current_user
+    ).first()
     if not req:
         raise HTTPException(status_code=404, detail="Solicitud no encontrada")
     if str(req.status.value if hasattr(req.status, 'value') else req.status) != "pending":
@@ -385,9 +383,7 @@ def get_vacation_certificate_pdf(
     current_user: User = Depends(get_current_user),
 ):
     """Generate and download a Certificado de Vacaciones PDF."""
-    emp = db.query(Employee).filter(Employee.id == employee_id).first()
-    if not emp:
-        raise HTTPException(status_code=404, detail="Empleado no encontrado")
+    emp = get_employee_or_404(db, employee_id, current_user)
 
     calc = calculate_vacation_balance(emp)
     balance_rec = db.query(VacationBalance).filter(VacationBalance.employee_id == employee_id).first()
@@ -408,6 +404,6 @@ def get_vacation_certificate_pdf(
         for r in reqs
     ]
 
-    company = db.query(Company).first()
+    company = db.query(Company).filter(Company.id == emp.company_id).first()
     filepath = generate_vacation_certificate_pdf(emp, balance_data, requests_list, company)
     return FileResponse(filepath, media_type="application/pdf", filename=f"certificado_vacaciones_{emp.rut}.pdf")

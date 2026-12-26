@@ -1,5 +1,14 @@
 from pydantic_settings import BaseSettings
+import logging
+import secrets
 from typing import Optional
+
+# Published in the repository, so anyone could forge sessions with them.
+PUBLIC_SECRET_KEYS = {
+    "",
+    "supersecretkey_change_in_production",
+    "change_this_to_a_long_random_secret_key_in_production",
+}
 
 
 class Settings(BaseSettings):
@@ -33,3 +42,8 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+if settings.SECRET_KEY in PUBLIC_SECRET_KEYS:
+    logging.getLogger(__name__).warning(
+        "SECRET_KEY no configurada: se usa una temporal y las sesiones se cerrarán en cada reinicio."
+    )
+    settings.SECRET_KEY = secrets.token_urlsafe(48)

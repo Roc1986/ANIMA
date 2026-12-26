@@ -11,6 +11,7 @@ from models.employee import Employee
 from models.company import Company
 from auth.jwt_handler import get_current_user, require_admin
 from models.user import User
+from dependencies import filter_by_employee_company, get_employee_or_404
 from services.pdf_generator import generate_warning_letter_pdf
 
 router = APIRouter()
@@ -46,9 +47,7 @@ def create_warning_letter(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    emp = db.query(Employee).filter(Employee.id == data.employee_id).first()
-    if not emp:
-        raise HTTPException(status_code=404, detail="Empleado no encontrado")
+    get_employee_or_404(db, data.employee_id, current_user)
     letter = WarningLetter(**data.model_dump(), created_by=current_user.id)
     db.add(letter)
     db.commit()
@@ -63,13 +62,9 @@ def list_warning_letters(
     current_user: User = Depends(get_current_user),
 ):
     q = db.query(WarningLetter)
+    q = filter_by_employee_company(q, WarningLetter, current_user)
     if employee_id:
         q = q.filter(WarningLetter.employee_id == employee_id)
-    elif current_user.role != "super_admin" and current_user.company_id:
-        # Filter by company via employee join
-        q = q.join(Employee, WarningLetter.employee_id == Employee.id).filter(
-            Employee.company_id == current_user.company_id
-        )
     return q.order_by(WarningLetter.date.desc()).all()
 
 
@@ -79,7 +74,9 @@ def get_warning_letter(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    letter = db.query(WarningLetter).filter(WarningLetter.id == letter_id).first()
+    letter = filter_by_employee_company(
+        db.query(WarningLetter).filter(WarningLetter.id == letter_id), WarningLetter, current_user
+    ).first()
     if not letter:
         raise HTTPException(status_code=404, detail="Carta de amonestación no encontrada")
     return letter
@@ -91,11 +88,13 @@ def download_warning_letter_pdf(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    letter = db.query(WarningLetter).filter(WarningLetter.id == letter_id).first()
+    letter = filter_by_employee_company(
+        db.query(WarningLetter).filter(WarningLetter.id == letter_id), WarningLetter, current_user
+    ).first()
     if not letter:
         raise HTTPException(status_code=404, detail="Carta de amonestación no encontrada")
     employee = db.query(Employee).filter(Employee.id == letter.employee_id).first()
-    company = db.query(Company).first()
+    company = db.query(Company).filter(Company.id == employee.company_id).first()
     filepath = generate_warning_letter_pdf(letter, employee, company)
     return FileResponse(filepath, media_type="application/pdf", filename=f"amonestacion_{letter_id}.pdf")
 
@@ -106,7 +105,9 @@ def delete_warning_letter(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    letter = db.query(WarningLetter).filter(WarningLetter.id == letter_id).first()
+    letter = filter_by_employee_company(
+        db.query(WarningLetter).filter(WarningLetter.id == letter_id), WarningLetter, current_user
+    ).first()
     if not letter:
         raise HTTPException(status_code=404, detail="Carta de amonestación no encontrada")
     db.delete(letter)

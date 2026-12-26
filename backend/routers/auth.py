@@ -1,11 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from datetime import timedelta
+import secrets
 
 from database import get_db
 from models.user import User, UserRole
 from models.company import Company
-from schemas.user import UserCreate, UserLogin, UserOut, Token
+from schemas.user import UserCreate, UserLogin, PasswordChange, UserOut, Token
 from auth.jwt_handler import (
     verify_password, get_password_hash, create_access_token,
     get_current_user, require_admin_only
@@ -32,7 +33,21 @@ def _make_token(user: User, db: Session) -> str:
 
 
 @router.post("/register", response_model=UserOut, status_code=201)
-def register(data: UserCreate, db: Session = Depends(get_db)):
+def register(
+    data: UserCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin_only),
+):
+    """Creates a user. Company admins can only create users of their own company."""
+    company_id = current_user.company_id
+    if current_user.role == "super_admin":
+        company_id = data.company_id
+    elif data.role == UserRole.super_admin:
+        raise HTTPException(status_code=403, detail="No puede crear super administradores")
+    if data.role == UserRole.super_admin:
+        company_id = None
+    elif not company_id or not db.query(Company).filter(Company.id == company_id).first():
+        raise HTTPException(status_code=400, detail="Se requiere una empresa válida")
     existing = db.query(User).filter(User.email == data.email).first()
     if existing:
         raise HTTPException(status_code=400, detail="Email ya registrado")
@@ -41,6 +56,7 @@ def register(data: UserCreate, db: Session = Depends(get_db)):
         hashed_password=get_password_hash(data.password),
         full_name=data.full_name,
         role=data.role,
+        company_id=company_id,
     )
     db.add(user)
     db.commit()
@@ -78,39 +94,33 @@ def list_users(db: Session = Depends(get_db), current_user: User = Depends(requi
     return db.query(User).filter(User.company_id == current_user.company_id).all()
 
 
-@router.post("/seed-superadmin")
-def seed_superadmin(db: Session = Depends(get_db)):
-    """Creates the global super_admin if no super_admin exists."""
-    existing = db.query(User).filter(User.role == UserRole.super_admin).first()
-    if existing:
-        raise HTTPException(status_code=400, detail="Super administrador ya existe")
-    admin = User(
-        email="admin@animahr.cl",
-        hashed_password=get_password_hash("Admin1234!"),
-        full_name="Super Administrador ANIMA",
-        role=UserRole.super_admin,
-        company_id=None,
-    )
-    db.add(admin)
+@router.post("/change-password")
+def change_password(
+    data: PasswordChange,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not verify_password(data.current_password, current_user.hashed_password):
+        raise HTTPException(status_code=400, detail="La contraseña actual no es correcta")
+    current_user.hashed_password = get_password_hash(data.new_password)
     db.commit()
-    db.refresh(admin)
-    return {"message": "Super admin creado", "email": "admin@animahr.cl", "password": "Admin1234!"}
+    return {"message": "Contraseña actualizada"}
 
 
+@router.post("/seed-superadmin")
 @router.post("/seed-admin")
 def seed_admin(db: Session = Depends(get_db)):
-    """Legacy: Creates default super_admin if no users exist."""
-    count = db.query(User).count()
-    if count > 0:
+    """First-run setup: only works on an empty system. The password is random and shown once."""
+    if db.query(User).first():
         raise HTTPException(status_code=400, detail="Ya existen usuarios")
+    password = secrets.token_urlsafe(12)
     admin = User(
         email="admin@animahr.cl",
-        hashed_password=get_password_hash("Admin1234!"),
+        hashed_password=get_password_hash(password),
         full_name="Super Administrador ANIMA",
         role=UserRole.super_admin,
         company_id=None,
     )
     db.add(admin)
     db.commit()
-    db.refresh(admin)
-    return {"message": "Super admin creado", "email": "admin@animahr.cl", "password": "Admin1234!"}
+    return {"message": "Super admin creado", "email": admin.email, "password": password}

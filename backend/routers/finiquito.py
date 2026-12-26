@@ -12,6 +12,7 @@ from models.company import Company
 from models.legal_params import LegalParameter
 from auth.jwt_handler import get_current_user, require_admin
 from models.user import User
+from dependencies import get_employee_or_404
 from models.document import Document, DocumentType
 from models.imm_value import IMMValue
 from models.uf_value import UFValue
@@ -100,6 +101,7 @@ def get_last_imponible(
     current_user: User = Depends(get_current_user),
 ):
     """Returns the remuneracion_imponible from the most recent payroll entry for an employee."""
+    emp = get_employee_or_404(db, employee_id, current_user)
     entry = (
         db.query(PayrollEntry)
         .join(PayrollRun, PayrollEntry.payroll_run_id == PayrollRun.id)
@@ -143,8 +145,7 @@ def get_last_imponible(
                 }
             }
     # fallback: base salary from employee record
-    emp = db.query(Employee).filter(Employee.id == employee_id).first()
-    return {"remuneracion_imponible": float(emp.base_salary) if emp else 0, "found": False}
+    return {"remuneracion_imponible": float(emp.base_salary), "found": False}
 
 
 @router.get("/afc-estimate/{employee_id}")
@@ -159,9 +160,7 @@ def get_afc_estimate(
     Compares months with records against total months of service so the caller
     can warn the user when historical periods are missing.
     """
-    emp = db.query(Employee).filter(Employee.id == employee_id).first()
-    if not emp:
-        raise HTTPException(status_code=404, detail="Empleado no encontrado")
+    emp = get_employee_or_404(db, employee_id, current_user)
 
     entries = (
         db.query(PayrollEntry)
@@ -206,9 +205,7 @@ def calculate_finiquito(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    emp = db.query(Employee).filter(Employee.id == data.employee_id).first()
-    if not emp:
-        raise HTTPException(status_code=404, detail="Empleado no encontrado")
+    emp = get_employee_or_404(db, data.employee_id, current_user)
 
     uf_value = _get_uf_for_date(db, data.termination_date)
     uf_cap = 90 * uf_value  # 90 UF cap for indemnización (Art. 163)
@@ -320,9 +317,7 @@ def generate_finiquito_pdf_endpoint(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    emp = db.query(Employee).filter(Employee.id == data.employee_id).first()
-    if not emp:
-        raise HTTPException(status_code=404, detail="Empleado no encontrado")
+    emp = get_employee_or_404(db, data.employee_id, current_user)
     company = db.query(Company).filter(Company.id == emp.company_id).first() if emp.company_id else db.query(Company).first()
     filepath = generate_finiquito_pdf(data.calculation, emp, company)
 
@@ -364,9 +359,7 @@ def confirm_finiquito(
     current_user: User = Depends(require_admin),
 ):
     """Persiste el finiquito, genera PDF al dossier y desactiva al empleado."""
-    emp = db.query(Employee).filter(Employee.id == data.employee_id).first()
-    if not emp:
-        raise HTTPException(status_code=404, detail="Empleado no encontrado")
+    emp = get_employee_or_404(db, data.employee_id, current_user)
 
     # Auto-generate PDF and save to dossier if calculation provided
     if data.calculation:
